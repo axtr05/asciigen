@@ -260,8 +260,8 @@ def test_keyboard_import_and_resize(tmp_path, settings, monkeypatch):
 
 @pytest.mark.parametrize("mode", ["rgb", "gray"])
 def test_strokes_versus_photo_and_09a_restore(tmp_path, settings, mode):
-    from asciigen.engine.precision import Spec
     from asciigen.engine.grid_export import lines
+    from asciigen.engine.precision import Spec
 
     im = demo()
     studio = Studio(settings, store.Store(tmp_path))

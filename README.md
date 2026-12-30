@@ -76,15 +76,17 @@ After setup, use `asciigen --doctor` to inspect the system and `asciigen --offli
 7. **Reopen.** Press **F3**, move with **↑/↓**, then press **Enter** to open an entry.
 8. **Clean up.** In **F3**, press **Space** to toggle marks or **Ctrl+A** to mark all. Press **Ctrl+D** to request deletion of the marked entries or the focused entry. Press **Y** to confirm or **N/Esc** to cancel. Use `/history clear` to request deletion of all entries.
 
-## Convert a local photograph · 0.7.0.dev0
+## Convert a local photograph · 0.7.0.dev1
 
-Launch `asciigen --offline` and type `/image`. Paste a local path, or enter `/image "photos/blue hour.jpg"` directly. Use ↑ and ↓ to select a setting, ← and → to change it. Try **RGB Color** and **Automatic** first. **Custom** takes a column count. Enter converts and Esc cancels.
+Launch `asciigen --offline` and type `/image`. Paste a local path, or enter `/image "photos/blue hour.jpg"` directly. Use ↑ and ↓ to select a setting, ← and → to change it. Try **RGB Color**, **ASCII** and **Automatic** first. **Custom** takes a column count. Enter converts and Esc cancels.
+
+**ASCII** draws the picture entirely in colored or grayscale strokes on black. It favors bold type, and highlights are limited by the ink coverage of the font. **Photographic** also colors the spaces around strokes to reproduce bright and subtle tones. Existing precision history keeps its original Photographic style. Both use printable ASCII.
 
 F11 opens inspection. F8 switches between a fitted rendering and the independent master. Pan with the arrow keys in inspection. Reducing the terminal font size reveals more cells. For a file that stays sharp when enlarged, try `/save png 8k` on a 240–480 column grid, or `/save svg` for scalable text. Use `/save ansi` to preserve terminal colors. Ctrl+S and Ctrl+Y use the unstyled master.
 
 ```bash
 asciigen --offline --image "photos/blue hour.jpg" --precision rgb --columns 480 --tui
-asciigen --offline --image "photos/blue hour.jpg" --precision gray --columns 480 --output print.png --pixels 4k
+asciigen --offline --image "photos/blue hour.jpg" --precision gray --style photographic --columns 480 --output print.png --pixels 4k
 ```
 
 This conversion runs locally on CPU without AI models. Plain `--image` retains the earlier rendering path. [Image commands and limits](docs/commands.md#precision-image-conversion)

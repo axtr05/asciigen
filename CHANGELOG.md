@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.7.0.dev1 · Local development
+
+- Precision imports default to colored or grayscale ASCII strokes on black. Photographic remains available for two-color matching. Earlier masters retain their style.
+- Coalesced resize bursts, clipped terminal rendering to visible cells, cached fitted views and removed animated precision panning. New raster exports retain source proportions independently of grid rounding.
+- History now displays explicit `[*]` selection indicators, a marked count and confirmation IDs.
+
 ## 0.7.0.dev0 · Local development
 
 - Added keyboard-driven `/image` and opt-in `--precision rgb|gray` conversion with CPU matching and optional CLI CUDA search.

@@ -22,7 +22,7 @@ Type `/` to see matches, narrow them with more letters and press Right at the en
 | Ctrl+Y / Ctrl+S | Request plain-text copy / save the displayed static grid |
 | Ctrl+C | Quit |
 
-F2 retains prompts, completion IDs and responses during the session. F3 shows saved artwork across sessions, newest first. Ctrl+P and Ctrl+N recall the most recent 100 saved prompts. Use `/history ID` to open a specific entry while its cache files remain available. The displayed dimensions count character columns and rows. Smaller fitted grids show less detail. ASCII copies and exports contain plain text. The interactive monochrome view applies ANSI shading on screen. `/save original` uses the initial grid even after resizing. `/save max` uses the retained image, including from a fitted view. Explicit color and gray modes save styled `.ans` files. On Windows the app uses Set-Clipboard. Copy strips styling and retains spaces. On Wayland a successful process exit confirms that wl-copy accepted the text. Terminal clipboard requests (OSC 52) have no success acknowledgement here. A failed wl-copy reports an error. Use Ctrl+S if paste is unavailable.
+F2 retains prompts, completion IDs and responses during the session. F3 shows saved artwork across sessions, newest first. Space toggles `[ ]` and `[*]`. Check the marked count and the IDs in the Ctrl+D confirmation before pressing Y. N or Esc cancels and retains the marks until you leave History. Ctrl+P and Ctrl+N recall the most recent 100 saved prompts. Use `/history ID` to open a specific entry while its cache files remain available. The displayed dimensions count character columns and rows. Smaller fitted grids show less detail. ASCII copies and exports contain plain text. The interactive monochrome view applies ANSI shading on screen. `/save original` uses the initial grid even after resizing. `/save max` uses the retained image, including from a fitted view. Explicit color and gray modes save styled `.ans` files. On Windows the app uses Set-Clipboard. Copy strips styling and retains spaces. On Wayland a successful process exit confirms that wl-copy accepted the text. Terminal clipboard requests (OSC 52) have no success acknowledgement here. A failed wl-copy reports an error. Use Ctrl+S if paste is unavailable.
 
 In fit mode, the display balances shared blank edge columns on ASCII grids. F8 shows the full canvas with its original margins. Copies and saves retain the underlying whitespace in either view. During a font change, wait for the dimensions in the status line to settle. The studio refits from the existing image without asking the models to generate it again.
 
@@ -107,6 +107,7 @@ Run `asciigen` for the studio. Choose at most one input or diagnostic. Single-ar
 | --- | --- |
 | `-h`, `--help` | Print available flags and exit |
 | `--demo` | Render a procedural relief sphere locally |
+| `--style ascii\|photographic` | Choose stroke-only ASCII or two-color Photographic for a precision import |
 | `--image PATH` | Convert a supported local still, up to 32 megapixels |
 | `--precision rgb\|gray` | Opt into [precision image conversion](#precision-image-conversion) with `--image` |
 | `--text "HELLO"` | Force local typography |
@@ -160,7 +161,12 @@ For launch paths, terminal zoom, maximum-detail viewing and custom export filena
 
 Use `/image`, `/image ./photo.jpg` or `/image "my photos/city at night.png"`. The path is local to the running process. Absolute paths, a leading tilde, quoted filenames, POSIX backslash-escaped spaces and local file URIs work. Terminals that paste a single file path on drop can use the same field. The importer opens static PNG, JPEG, WebP, BMP, TIFF and GIF with Pillow, applies EXIF orientation and composites transparency over black. Limits are 32 million source pixels and 128 MiB. Animated or multipage files need to be saved to a single frame first.
 
-Use ↑/↓ for Color or Resolution. Use ←/→ to change the selection. RGB Color and Grayscale use the same shape matcher. Both emit printable ASCII with 24-bit foreground and background styling. Use a truecolor terminal and a matching monospace font. Enter accepts the displayed dimensions. Esc leaves the chooser or cancels active conversion between strips.
+Use ↑/↓ for Color, Style or Resolution. Use ←/→ to change the selection. RGB Color and Grayscale are available in both styles.
+
+- **ASCII** (default) uses colored strokes on solid black. The matcher uses the font's ink coverage and stroke direction. Bold glyphs increase brightness where the font supports them. Relative brightness and line spacing vary by terminal.
+- **Photographic** uses the original two-color matcher. It sets the background of each character independently, preserving more of the source brightness. Existing precision history without a style field reopens as Photographic. Reimport the source to choose a different style.
+
+Both emit printable ASCII. Use a truecolor terminal and a matching monospace font. Enter accepts the displayed dimensions. Esc leaves the chooser or cancels active conversion between strips.
 
 | Resolution | Master size |
 | --- | --- |
@@ -170,7 +176,7 @@ Use ↑/↓ for Color or Resolution. Use ←/→ to change the selection. RGB Co
 
 Rows follow the source aspect and the measured terminal cell ratio, with configured `cell_ratio` taking precedence and font metrics as fallback. Rounding to whole characters affects very thin images. The cap is 8 million cells and 16384 along either axis. Available RAM can reduce it further. The estimate shows only the packed master at seven bytes per cell. Decoding, conversion, preview, text, cache and exports need additional memory. Increasing width beyond the source does not recover missing details.
 
-F8 fits a fresh view from the cached source or displays the original master. F11 gives the canvas more room. Use arrows and PgUp/PgDn to pan, Esc to return. `/columns 960` requests a new precision master. `/larger` doubles the width. `/rerender` and `/regenerate` reuse the imported source and mode. Classic rendering commands such as `/ascii` and `/ultra` return to the classic pipeline. Precision imports display directly after real conversion progress. Cinematic formation and live effects remain on the classic path.
+F8 switches between Fit and Full. Fit renders the source at the current viewport dimensions and reuses recent previews. It can show more columns than a small master. Full shows the master characters exactly as saved. If the physical cell ratio changes during font scaling, the same fixed grid can look wider or narrower. Return to Fit to restore proportions at the new size. Neither view changes the master or export resolution. PNG uses the original source proportions for new imports. F11 gives the canvas more room. Use arrows and PgUp/PgDn to pan, Esc to return. `/columns 960` requests a new precision master. `/larger` doubles the width. `/rerender` and `/regenerate` reuse the imported source and mode. Classic rendering commands such as `/ascii` and `/ultra` return to the classic pipeline. Precision imports display directly after real conversion progress. Cinematic formation and live effects remain on the classic path.
 
 F3 and `/back` reopen cached work. A private copy of the decoded source and the master share the ordinary local cache budget. Deleting history removes its navigation entry and keeps shared cache files. Eviction can make old entries unavailable. Export important work separately.
 
@@ -188,10 +194,10 @@ Interactive saves create unique files under `outputs/`. Esc cancels at the next 
 ### Command line
 
 ```bash
-asciigen --offline --image "photo.jpg" --precision rgb --tui
+asciigen --offline --image "photo.jpg" --precision rgb --style photographic --tui
 asciigen --offline --image "photo.jpg" --precision gray --columns 240 --output fine.svg
 asciigen --offline --image "photo.jpg" --precision rgb --columns 480 --output photo.png --pixels 8k
 asciigen --offline --image "photo.jpg" --precision rgb --maximum --cuda-search --output large.ansi
 ```
 
-Use `--precision rgb` or `--precision gray` with `--image PATH`. Choose either `--maximum` or `--columns N` to override Automatic. `--tui` opens the studio and records history. `--full` starts on the full grid. Without the TUI, `--output FILE` creates a new file by extension (txt, ans, ansi, png, svg, html). Existing files are refused. Only PNG accepts `--pixels 1080p|4k|8k|WIDTHxHEIGHT`. With no output file, direct conversion writes ANSI to stdout, fitted to an interactive terminal unless a width, Maximum or `--full` is requested. Direct conversion bypasses studio history. Use `--cuda-search` only with direct conversion and an installed CUDA-enabled PyTorch. Omit it for CPU. No model provisioning is needed.
+Use `--precision rgb` or `--precision gray` with `--image PATH`. Select `--style ascii` (default) or `--style photographic`. Choose either `--maximum` or `--columns N` to override Automatic. `--tui` opens the studio and records history. `--full` starts on the full grid. Without the TUI, `--output FILE` creates a new file by extension (txt, ans, ansi, png, svg, html). Existing files are refused. Only PNG accepts `--pixels 1080p|4k|8k|WIDTHxHEIGHT`. With no output file, direct conversion writes ANSI to stdout, fitted to an interactive terminal unless a width, Maximum or `--full` is requested. Direct conversion bypasses studio history. Use `--cuda-search` only with direct conversion and an installed CUDA-enabled PyTorch. Omit it for CPU. No model provisioning is needed.
