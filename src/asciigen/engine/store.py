@@ -39,6 +39,8 @@ class Store:
             c.executescript("""
             CREATE TABLE IF NOT EXISTS cache (key TEXT PRIMARY KEY, file TEXT, size INTEGER, at REAL);
             CREATE TABLE IF NOT EXISTS history (id INTEGER PRIMARY KEY, prompt TEXT, seed INTEGER, image TEXT, art TEXT, at REAL);
+            CREATE TABLE IF NOT EXISTS history_sequence (singleton INTEGER PRIMARY KEY CHECK(singleton = 1), last_id INTEGER NOT NULL);
+            INSERT OR IGNORE INTO history_sequence VALUES (1, 0);
             CREATE TABLE IF NOT EXISTS context (history_id INTEGER PRIMARY KEY, metadata TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY,value TEXT);
             CREATE TABLE IF NOT EXISTS exports (file TEXT, at REAL);
@@ -108,8 +110,14 @@ class Store:
 
     def record(self, prompt, seed, img, art, metadata=None):
         with self.db() as c:
+            # Reserve a never-reused ID, including when upgrading an existing history.
+            c.execute("""
+                UPDATE history_sequence
+                SET last_id = MAX(last_id, COALESCE((SELECT MAX(id) FROM history), 0)) + 1
+            """)
             cursor = c.execute(
-                "INSERT INTO history(prompt,seed,image,art,at) VALUES(?,?,?,?,?)",
+                """INSERT INTO history(id,prompt,seed,image,art,at)
+                   SELECT last_id,?,?,?,?,? FROM history_sequence""",
                 (prompt, seed, img, art, time.time()),
             )
 
@@ -128,11 +136,23 @@ class Store:
             raise ValueError("Unknown history ID")
         return row[:5], json.loads(row[5] or "{}")
 
-    def history(self):
+    def history(self, limit=100):
         with self.db() as c:
             return c.execute(
-                "SELECT id,prompt,seed,image,art FROM history ORDER BY id DESC LIMIT 100"
+                "SELECT id,prompt,seed,image,art FROM history ORDER BY id DESC LIMIT ?", (limit,)
             ).fetchall()
+
+    def delete_history(self, ids):
+        """Remove only history and its attached conversation metadata."""
+        entries = [(idx,) for idx in ids]
+        with self.db() as c:
+            # Preserve IDs that predate the sequence, even if the newest row is deleted.
+            c.execute("""
+                UPDATE history_sequence
+                SET last_id = MAX(last_id, COALESCE((SELECT MAX(id) FROM history), 0))
+            """)
+            c.executemany("DELETE FROM context WHERE history_id = ?", entries)
+            return c.executemany("DELETE FROM history WHERE id = ?", entries).rowcount
 
     def pref(self, name, value=None):
         with self.db() as c:

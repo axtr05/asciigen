@@ -287,3 +287,103 @@ def test_screen_shading_preserves_characters_and_static_copy(studio, monkeypatch
             assert app.result.art == art
 
     asyncio.run(run())
+
+
+def test_history_keyboard_deletion_and_navigation(studio):
+    async def run():
+        app = StudioApp(studio)
+        db = studio.store
+        async with app.run_test(size=(80, 24)) as p:
+            for prompt in ("FIRST", "SECOND", "THIRD"):
+                await app.interact("/text " + prompt)
+                await until(lambda: not app.busy)
+            first, second, third = reversed([row[0] for row in db.history()])
+            box = app.query_one(Input)
+            box.value = "draft"
+            await p.press("ctrl+a", "ctrl+d", "y", "n")
+            assert len(db.history()) == 3 and not app.panel
+            box.value = "draft"
+
+            await p.press("f3", "down", "space", "space", "ctrl+d")
+            assert app.history_pending == (second,)
+            assert "Delete 1 history entry?" in "\n".join(screen(app))
+            assert "Y confirm" in screen(app)[-1]
+            await p.press("enter", "N")
+            assert app.panel == "history" and not app.history_pending and len(db.history()) == 3
+
+            await p.press("space", "up", "space", "ctrl+d", "escape")
+            assert app.panel == "history" and len(db.history()) == 3
+            assert app.history_marks == {second, third}
+            await p.press("ctrl+d", "Y")
+            assert [row[0] for row in db.history()] == [first]
+            assert app.result.prompt == "THIRD" and app.result.history_id is None
+            assert app.last_id == first and app.trail == [first]
+            await p.press("escape")
+            with pytest.raises(ValueError, match="Unknown history ID"):
+                await app.command("history", str(second))
+            await app.interact("/back")
+            assert app.result.history_id == first
+            await p.press("f4")
+            assert app.result.history_id == first and box.value == "draft"
+            await p.press("ctrl+p")
+            assert box.value == "FIRST"
+            await p.press("f3", "ctrl+a")
+            assert app.history_marks == {first}
+            await p.press("enter")
+            assert app.result.history_id == first and box.has_focus
+
+    asyncio.run(run())
+
+
+def test_history_clear_confirms_all_entries_and_persists(studio, tmp_path):
+    async def run():
+        db = studio.store
+        db.put("shared", "art")
+        db.put("source", demo())
+        db.pref("example", {"value": 1})
+        export = db.export("art")
+        ids = [db.record("example", 7, "source", "shared", {"plan": None}) for _ in range(101)]
+        app = StudioApp(studio)
+        async with app.run_test(size=(80, 24)) as p:
+            await p.press("f3", "ctrl+a")
+            assert app.history_marks == set(ids)
+            await p.press("escape")
+            await app.interact("/history clear")
+            assert set(app.history_pending) == set(ids)
+            await p.press("n")
+            assert len(db.history(limit=-1)) == 101
+            await p.press("escape")
+            await app.interact("/history clear")
+            await p.press("y")
+            assert app.panel == "history" and not app.history_rows
+            assert "Deleted 101" in "\n".join(screen(app))
+            await p.press("ctrl+d", "y", "escape")
+        reopened = store.Store(tmp_path)
+        assert not reopened.history()
+        with pytest.raises(ValueError, match="Unknown history ID"):
+            reopened.recall(ids[-1])
+        with reopened.db() as c:
+            assert c.execute("SELECT COUNT(*) FROM context").fetchone() == (0,)
+            assert c.execute("SELECT COUNT(*) FROM exports").fetchone() == (1,)
+        assert reopened.get("shared") == "art"
+        assert reopened.get("source").size == demo().size
+        assert reopened.pref("example") == {"value": 1} and export.read_text() == "art\n"
+        assert reopened.record("new", 7, "source", "shared") > ids[-1]
+
+    asyncio.run(run())
+
+
+def test_delete_history_upgrades_existing_ids_and_preserves_shared_records(tmp_path):
+    import sqlite3
+
+    with sqlite3.connect(tmp_path / "studio.sqlite3") as c:
+        c.executescript("""
+            CREATE TABLE history (id INTEGER PRIMARY KEY, prompt TEXT, seed INTEGER,
+                                  image TEXT, art TEXT, at REAL);
+            INSERT INTO history VALUES (1,'keep',1,'image','art',0), (9,'delete',1,'image','art',0);
+        """)
+    db = store.Store(tmp_path)
+    db.put("art", "shared")
+    assert db.delete_history([9]) == 1
+    assert db.recall(1)[0][4] == "art" and db.get("art") == "shared"
+    assert db.record("new", 1, "image", "art") == 10

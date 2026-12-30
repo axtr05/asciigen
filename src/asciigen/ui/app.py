@@ -85,7 +85,7 @@ COMMANDS = {
     "models": "list Ollama models",
     "settings": "show preferences",
     "text": "responsive bold lettering, or /text @slant WORD",
-    "history": "show prompts or /history ID to reopen",
+    "history": "browse artwork, reopen by ID, or /history clear",
     "seed": "set integer or random",
     "fit": "toggle fit versus full canvas",
     "speed": "reveal rate, 0 for instant",
@@ -136,6 +136,11 @@ class StudioApp(App):
         Binding("f4", "latest", "Latest", priority=True),
         Binding("f6", "focus_input", "Prompt", priority=True),
         Binding("f8", "fit", "Fit", priority=True),
+        Binding("space", "history_mark", show=False, priority=True),
+        Binding("ctrl+a", "history_mark_all", show=False, priority=True),
+        Binding("ctrl+d", "history_delete", show=False, priority=True),
+        Binding("y,Y", "history_confirm", show=False, priority=True),
+        Binding("n,N", "history_decline", show=False, priority=True),
     ]
 
     def __init__(self, studio=None, initial=None):
@@ -165,6 +170,10 @@ class StudioApp(App):
         self.resize_timer = None
         self.resize_control = None
         self.panel = ""
+        self.history_rows = []
+        self.history_marks: set[int] = set()
+        self.history_pending: tuple[int, ...] = ()
+        self.history_notice = ""
         self.last_id = None
         self.request_line = ""
         self.active_prompt = ""
@@ -250,7 +259,15 @@ class StudioApp(App):
             label.append("● Complete", "#96cea9")
         elif self.state:
             label.append(("◌  " if self.busy else "") + self.state)
-        if self.panel and not self.busy:
+        if self.panel == "history":
+            pending = len(self.history_pending)
+            label = Text(
+                f"Delete {pending} history entr{'y' if pending == 1 else 'ies'}?"
+                if pending
+                else self.history_notice,
+                "#c8b5ed",
+            )
+        elif self.panel and not self.busy:
             label = Text()
         if self.grid and not self.panel and (not self.busy or self.revealing):
             label.append("   " + ("Fit" if s.fit else "Full") + "  " + self.grid, "#b9b6c5")
@@ -262,12 +279,14 @@ class StudioApp(App):
     @on(Input.Changed)
     def hints(self):
         line = self.query_one(Input).value
-        if self.panel:
+        if self.panel == "history":
             hint = (
-                "↑↓ browse   PgUp/PgDn scroll   "
-                + ("Enter open   " if self.panel == "history" else "")
-                + "Esc return"
+                "Y confirm   N/Esc cancel"
+                if self.history_pending
+                else "↑↓ move  Enter open  Space mark  Ctrl+A all  Ctrl+D delete  Esc back"
             )
+        elif self.panel:
+            hint = "↑↓ browse   PgUp/PgDn scroll   Esc return"
         elif line.startswith("/") and " " not in line:
             matches = ["/" + k for k in COMMANDS if ("/" + k).startswith(line)]
             hint = COMMANDS.get(line[1:]) or "   ".join(matches[:6]) or "Unknown command   F1 help"
@@ -326,6 +345,9 @@ class StudioApp(App):
     def close_panel(self):
         if self.panel:
             self.query_one("#" + self.panel).display = False
+            if self.panel == "history":
+                self.history_marks.clear()
+                self.history_pending = ()
             self.panel = ""
         self.chrome()
         self.query_one("#viewport" if self.screen.has_class("expanded") else "Input").focus()
@@ -341,23 +363,17 @@ class StudioApp(App):
         if previous == name:
             return
         if name == "history":
-            rows = self.studio.store.history()
-            if not rows:
-                self.message("No saved history")
-                return
-            history = self.query_one("#history", OptionList)
-            history.clear_options()
-            history.add_options(
-                Option(Text(f"{idx:4}    {plain_label(prompt)}    ·    {seed}"), id=str(idx))
-                for idx, prompt, seed, _, _ in rows
-            )
-            history.highlighted = 0
+            self.load_history()
         elif name == "help":
             help_log = self.query_one("#help", RichLog)
             help_log.clear()
             help_log.write(Text("Keyboard", "bold #cbb4f4"))
             help_log.write(
                 "Enter send    Ctrl+P / Ctrl+N older / newer prompt    F6 focus input\nF2 conversation    F3 history    F4 latest artwork    F1 help\nF11 inspect    F8 fit/full    Tab focus canvas    Arrows / PgUp / PgDn scroll\nCtrl+K skip    Esc cancel or return    Ctrl+Y copy    Ctrl+S save    Ctrl+C exit"
+            )
+            help_log.write(
+                "In F3 History, Space marks an entry, Ctrl+A marks all, and Ctrl+D requests deletion. "
+                "Y confirms. N or Esc cancels."
             )
             help_log.write(Text("\nCommands", "bold #cbb4f4"))
             for key, value in COMMANDS.items():
@@ -371,8 +387,83 @@ class StudioApp(App):
         view.focus()
         self.chrome()
 
+    def check_action(self, action, parameters):
+        if action.startswith("history_"):
+            if self.panel != "history" or not self.query_one("#history").has_focus:
+                return False
+            if action in {"history_confirm", "history_decline"}:
+                return bool(self.history_pending)
+            return bool(self.history_rows) and not self.history_pending
+        return super().check_action(action, parameters)
+
+    def history_prompt(self, row):
+        idx, prompt, seed, _, _ = row
+        mark = "*" if idx in self.history_marks else " "
+        return Text(f"{mark} {idx:4}    {plain_label(prompt)}    ·    {seed}")
+
+    def load_history(self, index=0):
+        self.history_rows = self.studio.store.history(limit=-1)
+        view = self.query_one("#history", OptionList)
+        view.clear_options()
+        if self.history_rows:
+            view.add_options(
+                Option(self.history_prompt(row), id=str(row[0])) for row in self.history_rows
+            )
+            view.highlighted = min(index, len(self.history_rows) - 1)
+        self.history_notice = "" if self.history_rows else "No saved history"
+
+    def action_history_mark(self):
+        view = self.query_one("#history", OptionList)
+        if view.highlighted is None:
+            return
+        row = self.history_rows[view.highlighted]
+        self.history_marks.symmetric_difference_update({row[0]})
+        view.replace_option_prompt_at_index(view.highlighted, self.history_prompt(row))
+
+    def action_history_mark_all(self):
+        view = self.query_one("#history", OptionList)
+        self.history_marks.update(row[0] for row in self.history_rows)
+        for index, row in enumerate(self.history_rows):
+            view.replace_option_prompt_at_index(index, self.history_prompt(row))
+
+    def action_history_delete(self):
+        view = self.query_one("#history", OptionList)
+        if self.history_marks:
+            self.history_pending = tuple(sorted(self.history_marks))
+        elif view.highlighted is not None:
+            self.history_pending = (self.history_rows[view.highlighted][0],)
+        self.chrome()
+
+    def action_history_decline(self):
+        self.history_pending = ()
+        self.history_notice = "Deletion cancelled"
+        self.chrome()
+
+    def action_history_confirm(self):
+        pending = self.history_pending
+        self.history_pending = ()
+        try:
+            count = self.studio.store.delete_history(pending)
+        except sqlite3.Error:
+            self.history_notice = "Could not delete history · try again"
+        else:
+            removed = set(pending)
+            self.trail = [idx for idx in self.trail if idx not in removed]
+            self.recall_index = -1
+            if self.last_id in removed:
+                self.last_id = self.trail[-1] if self.trail else None
+            if self.result and self.result.history_id in removed:
+                self.result.history_id = None
+            self.history_marks.clear()
+            view = self.query_one("#history", OptionList)
+            self.load_history(view.highlighted or 0)
+            self.history_notice = f"Deleted {count} history entr{'y' if count == 1 else 'ies'}"
+        self.chrome()
+
     @on(OptionList.OptionSelected)
     async def open_selection(self, event):
+        if self.panel != "history" or self.history_pending:
+            return
         self.close_panel()
         try:
             await self.command("history", event.option.id)
@@ -550,7 +641,9 @@ class StudioApp(App):
             control.timings["frames_shown"] = shown
 
     def action_cancel(self):
-        if self.panel:
+        if self.panel == "history" and self.history_pending:
+            self.action_history_decline()
+        elif self.panel:
             self.close_panel()
         elif self.busy:
             self.control.stop.set()
@@ -803,11 +896,16 @@ class StudioApp(App):
                 for instruction in r.plan.modifications:
                     self.message(instruction)
         elif cmd == "back":
-            if len(self.trail) < 2:
+            current_is_last = bool(
+                self.trail and self.result and self.trail[-1] == self.result.history_id
+            )
+            previous = -2 if current_is_last else -1
+            if len(self.trail) < -previous:
                 self.message("No earlier artwork in this conversation")
             else:
-                result = await asyncio.to_thread(self.studio.restore, self.trail[-2])
-                self.trail.pop()
+                result = await asyncio.to_thread(self.studio.restore, self.trail[previous])
+                if current_is_last:
+                    self.trail.pop()
                 self.reopen(result)
         elif cmd in ("clear", "new"):
             self.trail.clear()
@@ -840,9 +938,17 @@ class StudioApp(App):
             else:
                 self.action_save()
         elif cmd in ("list", "history"):
-            if arg:
+            if cmd == "history" and arg == "clear":
+                if self.panel != "history":
+                    self.action_panel("history")
+                else:
+                    self.load_history()
+                    self.query_one("#history").focus()
+                self.history_pending = tuple(row[0] for row in self.history_rows)
+                self.chrome()
+            elif arg:
                 if not arg.isdecimal():
-                    raise ValueError("Use /history or /history ID")
+                    raise ValueError("Use /history, /history ID or /history clear")
                 result = await asyncio.to_thread(self.studio.restore, int(arg))
                 self.reopen(result)
                 self.trail.append(result.history_id)

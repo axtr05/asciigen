@@ -9,7 +9,10 @@ Type `/` to see matches, narrow them with more letters and press Right at the en
 | Enter | Send the current prompt or command |
 | Ctrl+P / Ctrl+N | Recall older or newer prompts and return to the draft |
 | F1 / F2 / F3 | Toggle help, the session transcript or persistent history |
-| ↑ ↓ and Enter in history | Select and reopen a work |
+| ↑ / ↓ and Enter in History | Navigate and open artwork |
+| Space / Ctrl+A in History | Toggle the focused mark or mark all entries |
+| Ctrl+D in History | Request deletion of the marked entries, or the focused entry if none are marked |
+| Y / N / Esc during confirmation | Confirm with Y or cancel with N or Esc |
 | F4 | Return to the latest completed generation in this conversation |
 | F6 | Return to the input, including from inspection |
 | F8 / F11 | Toggle fit versus full canvas / enter or leave inspection |
@@ -19,7 +22,7 @@ Type `/` to see matches, narrow them with more letters and press Right at the en
 | Ctrl+Y / Ctrl+S | Request plain-text copy / save the displayed static grid |
 | Ctrl+C | Quit |
 
-F2 retains prompts, completion IDs and responses during the session. F3 shows the last 100 stored prompts across sessions. Use `/history ID` to open a specific entry while its cache files remain available. The displayed dimensions count character columns and rows. Smaller fitted grids show less detail. ASCII copies and exports contain plain text. The interactive monochrome view applies ANSI shading on screen. `/save original` uses the initial grid even after resizing. `/save max` uses the retained image, including from a fitted view. Explicit color and gray modes save styled .ans files. Copy strips styling and retains spaces. On Wayland a successful process exit confirms that wl-copy accepted the text. Terminal clipboard requests (OSC 52) have no success acknowledgement here. A failed wl-copy reports an error. Use Ctrl+S if paste is unavailable.
+F2 retains prompts, completion IDs and responses during the session. F3 shows saved artwork across sessions, newest first. Ctrl+P and Ctrl+N recall the most recent 100 saved prompts. Use `/history ID` to open a specific entry while its cache files remain available. The displayed dimensions count character columns and rows. Smaller fitted grids show less detail. ASCII copies and exports contain plain text. The interactive monochrome view applies ANSI shading on screen. `/save original` uses the initial grid even after resizing. `/save max` uses the retained image, including from a fitted view. Explicit color and gray modes save styled `.ans` files. On Windows the app uses Set-Clipboard. Copy strips styling and retains spaces. On Wayland a successful process exit confirms that wl-copy accepted the text. Terminal clipboard requests (OSC 52) have no success acknowledgement here. A failed wl-copy reports an error. Use Ctrl+S if paste is unavailable.
 
 In fit mode, the display balances shared blank edge columns on ASCII grids. F8 shows the full canvas with its original margins. Copies and saves retain the underlying whitespace in either view. During a font change, wait for the dimensions in the status line to settle. The studio refits from the existing image without asking the models to generate it again.
 
@@ -32,7 +35,7 @@ New typography uses the configured local font and printable ASCII. Long words wr
 | `/help` | Open the scrollable keyboard and command guide |
 | `/clear` | Clear the viewport and session log |
 | `/exit` | Close studio |
-| `/list` | List recent stored works |
+| `/list`, `/list ID` | Open saved history or reopen an entry by numeric ID |
 | `/fast` | Single-step turbo and fast planner |
 | `/balanced` | Four-step Turbo at 512×512 |
 | `/quality` | Conventional SDXL at 1024×1024 with 28 steps |
@@ -62,10 +65,10 @@ New typography uses the configured local font and printable ASCII. Long words wr
 | `/models` | List ollama models |
 | `/settings` | Show preferences |
 | `/text` | Make responsive uppercase ASCII lettering with `/text hello`. Choose `@bold` (default), `@slant`, `@big`, `@small` or `@standard` before the word. |
-| `/history` | Show prompts or /history id to reopen |
-| `/seed` | Set integer or random |
+| `/history` | Open History. Use `/history ID` to reopen a work or `/history clear` to request deletion of all entries |
+| `/seed 187`, `/seed random` | Set a 32-bit unsigned seed or restore automatic seed selection |
 | `/fit` | Toggle fit versus full canvas |
-| `/speed` | Reveal rate, 0 for instant |
+| `/speed 2` | Reveal speed multiplier from 0 to 8. Use 0 for instant |
 | `/copy` | Copy displayed artwork |
 | `/full` | Toggle full screen |
 | `/cancel` | Cancel active work |
@@ -74,6 +77,12 @@ For example, use `/seed 187`, `/seed random`, `/speed 2`, `/text @small Terminal
 
 Ctrl+K or `/skip` finishes playback and records the completed artwork. Esc or `/cancel` cancels the request and restores the prior artwork. Text entered during playback stays in the input field when submitted. Press Enter again after completion to send it. Resizing a fitted reveal finishes playback and fits the source to the new bounds. In full-canvas mode the viewport scrolls. `/animation instant` skips playback while allowing an explicitly enabled live effect. `/motion off` also pauses the live timer. Preferences survive restart and artwork navigation.
 
+## Managing saved history
+
+Press **F3** and use Up and Down to move, or Enter to open an entry. **Space** toggles a mark on the focused row. **Ctrl+A** marks the entire list, including rows below the current viewport. **Ctrl+D** asks to delete the marked entries. With no marks it asks to delete the focused entry. Read the count, then press **Y** to confirm or **N** or **Esc** to cancel. Leaving History clears your marks.
+
+Use `/history clear` to request deletion of the entire saved history. It opens the same confirmation. Confirmed deletions persist across restarts and remove the entries from artwork navigation and prompt recall. An open canvas remains available until you replace it. Deletion removes history records and their associated conversation metadata. Cached assets remain subject to ordinary eviction. Exports, settings and models are preserved.
+
 ## Conversation
 
 | Command | Effect |
@@ -81,7 +90,7 @@ Ctrl+K or `/skip` finishes playback and records the completed artwork. Esc or `/
 | `/context` | Show the active subject, direction, seed, render mode and recent scene edits |
 | `/back` | Return to the previous completed artwork in this session |
 | `/history ID` | Restore a persisted artwork and its saved settings and plan when available |
-| `/new`, `/clear` | Reset active context, viewport, navigation stack and visible log and keep stored history, cache, exports and preferences |
+| `/new`, `/clear` | Reset active context, viewport, navigation stack and visible log; keep stored history, cache, exports and preferences |
 | `/rerender` | Run the current source through the renderer with the active settings |
 | `/larger`, `/columns 480` | Increase to the next width or select 1–480 columns with proportional height and scrolling |
 | `/palette .:+#@` | Set printable ASCII glyphs and rerender |
@@ -142,3 +151,5 @@ In an editable checkout use `config.toml` beside `pyproject.toml`. Installed whe
 Saved studio preferences override corresponding defaults for fit, live, generation, preset, mode, quality, deep planning, speed, animation, motion, countdown and seed. Change these through studio commands. To preview defaults with a fresh history, point `ASCIIGEN_HOME` at a new empty directory for one session and use `--config config.example.toml`. Restore the previous environment variable to return to the original history.
 
 Windows clipboard requests use Set-Clipboard. `/list ID` also reopens a saved work. Use `/save` for the current static grid, including typography. For image work, `/save max` rerenders the retained source at 480 columns.
+
+For launch paths, terminal zoom, maximum-detail viewing and custom export filenames, see the [README](../README.md#viewing-more-detail-with-f8-f11-and-terminal-zoom).

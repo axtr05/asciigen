@@ -65,6 +65,17 @@ Setup installs CUDA dependencies and asks before each missing model download. Qw
 
 After setup, use `asciigen --doctor` to inspect the system and `asciigen --offline` to open the studio. Use the executable path from Quick start until your launcher is on PATH. Runtime inference uses local files and Ollama at `127.0.0.1:11434`. The planner has a deterministic fallback.
 
+## Getting started
+
+1. **Launch.** Run `asciigen --offline` with the launcher on PATH, or use the virtual-environment executable shown in the installation instructions. Run `asciigen --offline --demo --tui` to try the interface without models.
+2. **Generate.** With the models provisioned, enter `/balanced` and then `a lone samurai standing in heavy rain beneath the moon`. Press Enter after each line.
+3. **Watch the reveal.** The default cinematic formation takes about 3.8 seconds after rendering. Press **Ctrl+K** to finish it immediately.
+4. **See more detail.** Enter `/extreme` to rerender the same source on a larger canvas. Maximize the terminal or reduce its font size to make room for more characters.
+5. **Inspect.** Press **F11**, then use **F8** if the status line says Fit. Pan with the arrow keys and Page Up or Page Down. Use **Esc** to return.
+6. **Save or copy.** Press **Ctrl+S** to save the current grid, **Ctrl+Y** to copy it, or enter `/save max` to export at 480 columns.
+7. **Reopen.** Press **F3**, move with **↑/↓**, then press **Enter** to open an entry.
+8. **Clean up.** In **F3**, press **Space** to toggle marks or **Ctrl+A** to mark all. Press **Ctrl+D** to request deletion of the marked entries or the focused entry. Press **Y** to confirm or **N/Esc** to cancel. Use `/history clear` to request deletion of all entries.
+
 ## Try it
 
 Enter one line at a time in the studio.
@@ -93,31 +104,90 @@ asciigen --offline --generation fast --prompt "a single banana" --seed 187
 
 ## Generation modes
 
-| Studio | CLI | Local checkpoint | Source pixels | Steps |
-| --- | --- | --- | --- | --- |
-| `/fast` | `--generation fast` | SDXL Turbo | 512×512 | 1 |
-| `/balanced` | `--generation balanced` | SDXL Turbo | 512×512 | 4 |
-| `/quality` | `--generation quality` | SDXL Base 1.0 | 1024×1024 | 28 |
+Enter a slash command by itself before your next visual prompt. On the CLI use the corresponding `--generation` flag, for example `asciigen --offline --generation balanced --prompt "a single banana" --tui`. The three modes use the checkpoint scheduler. The planner uses local Qwen3 8B when available.
 
-The default `configured` mode follows your TOML settings and starts with four-step Turbo.
+| Studio | CLI | Source image | Best for |
+| --- | --- | --- | --- |
+| `/fast` | `--generation fast` | `stabilityai/sdxl-turbo`, 512×512, 1 step | Lower-latency drafts |
+| `/balanced` | `--generation balanced` | `stabilityai/sdxl-turbo`, 512×512, 4 steps | Recommended quality-to-speed compromise |
+| `/quality` | `--generation quality` | `stabilityai/stable-diffusion-xl-base-1.0`, 1024×1024, 28 steps | Highest supported source-image fidelity. Requires the optional Base checkpoint |
 
-## Character resolution
+The default configured mode follows the TOML file and ships with four-step Turbo. See [Performance](#performance) for measured timings.
 
-`--quality` chooses the text canvas. Choose `/standard` (100×50), `/high` (160×80), `/ultra` (240×120, default) or `/extreme` (320×160) to rerender. Gallery and master target 400 and 480 columns with proportional height. The image shape, cell aspect ratio and available rows and columns determine fitted detail. A small terminal can hide fine features. Use F11, reduce the font size or switch to full resolution with F8.
+## ASCII rendering and resolution
 
-## Controls
+Source-image pixels come from diffusion or a local file. The renderer samples the source into a grid of character columns and rows. Character density is how many cells depict the scene. The custom quality renderer scores candidate grids for fidelity. `--quality` selects a character canvas preset, and the TOML `quality` setting controls candidate search and the default step count in configured generation. The viewport is the portion the terminal can show.
 
-| Action | Keys or commands |
+| Studio command | CLI preset | Character canvas target |
+| --- | --- | --- |
+| `/standard` | `--quality standard` | Up to 100×50 |
+| `/high` | `--quality high` | Up to 160×80 |
+| `/ultra` | `--quality ultra` | Up to 240×120, default |
+| `/extreme` | `--quality extreme` | Up to 320×160 |
+| `/gallery` | `--quality gallery` | 400 columns, proportional height |
+| `/master` | `--quality master` | 480 columns, proportional height |
+
+Preset width and height can shrink to preserve the source aspect ratio, or to fit the viewport. Switching a preset rerenders the loaded source. Use `/rerender` after adjusting rendering settings, `/columns 480` for a width-led full canvas, or `/save max` for a fresh 480-column export from the retained image. These operations reuse the source image without diffusion. Try `/palette .:+#@`, `/ascii`, `/gray`, `/color`, `/blocks` or `/braille` for other character styles.
+
+## Viewing more detail with F8, F11 and terminal zoom
+
+- **F8** toggles fitted and full canvas. Fit shrinks the grid to the available viewport. Full keeps the character canvas scrollable.
+- **F11** opens inspection, hides the input and focuses the canvas. Use the arrows and Page Up/Page Down to pan. **Esc** leaves inspection when there is no active work. Outside inspection, use **Tab** to focus the canvas for scrolling.
+- **Terminal zoom** changes how many character cells are visible. Try **Ctrl+-** to shrink the font and **Ctrl+0** to reset on Alacritty for Linux or Windows Terminal. Bindings can vary with your terminal settings and keyboard layout. [Alacritty defaults](https://alacritty.org/config-alacritty-bindings.html) · [Windows Terminal font actions](https://learn.microsoft.com/en-us/windows/terminal/customize-settings/actions#adjust-font-size)
+
+**Maximum detail.** With image artwork open, enter `/columns 480`, then press **F11**. The command already turns fitting off. If a 160-column terminal shows only part of the 480-column grid, the rest is available by panning. Widen the terminal or reduce its font size to see more at once. Press **Esc** to return, then use `/save max` for a file you can view with wrapping disabled.
+
+## Save and copy
+
+| Key or command | Result |
 | --- | --- |
-| Send, recall, focus input | Enter, Ctrl+P / Ctrl+N, F6 |
-| Help, conversation, history, latest work | F1, F2, F3, F4 |
-| Inspect and pan | F11, arrows, Page Up / Page Down |
-| Skip reveal, cancel, quit | Ctrl+K, Esc, Ctrl+C |
-| Copy, save, export at 480 columns | Ctrl+Y, Ctrl+S, `/save max` |
-| Revisit, rerender, start over | `/back`, `/rerender`, `/new` |
-| Style | `/text hello`, `/palette .:+#@`, `/color`, `/braille`, `/blocks`, `/ascii` |
+| **Ctrl+Y** or `/copy` | Copy the current static character grid with ANSI styling stripped |
+| **Ctrl+S** or `/save` | Save the current static grid, using its current fit or full dimensions |
+| `/save original` | Save the initial grid of the current artwork, before viewport refitting |
+| `/save max` | Render the retained image to 480 columns and save it. Use `/save` for typography |
 
-Type `/` for suggestions. [Every CLI option, shortcut and slash command](docs/commands.md)
+The studio assigns a unique filename in `outputs/` under an editable checkout. A wheel install uses `$XDG_DATA_HOME/asciigen/outputs` or `~/.local/share/asciigen/outputs` by default, under the user's home on either platform. Studio save commands accept only the options in the table. Provide a custom name or location by redirecting CLI output or moving the exported file. The studio shows the save path in its status or conversation log.
+
+ASCII files are plain character grids, including spaces. Interactive monochrome shading colors the terminal cells without changing those characters. Explicit grayscale and color modes save ANSI escape sequences in `.ans` files. Clipboard support depends on the platform and terminal. Use Ctrl+S if clipboard access fails.
+
+For a custom plain-text export from an image in the current directory, run one of the following. These examples use `config.example.toml` to select the default ASCII mode. Use the installed `asciigen` executable path if it is outside PATH.
+
+**Linux**
+
+```bash
+asciigen --offline --config config.example.toml --image portrait.png --columns 480 --full > "$HOME/portrait-480.txt"
+less -S "$HOME/portrait-480.txt"
+```
+
+Open exports in `less -S` and pan with the arrows. Press `q` to leave.
+
+**Windows PowerShell**
+
+```powershell
+cmd /d /c 'asciigen --offline --config config.example.toml --image portrait.png --columns 480 --full > portrait-480.txt'
+notepad .\portrait-480.txt
+```
+
+Turn off **Word wrap** in your editor and use a monospace font. The Windows example uses cmd redirection to preserve the CLI's output encoding across PowerShell versions.
+
+## Keyboard shortcuts and commands
+
+| Keys | Action |
+| --- | --- |
+| Enter | Send a prompt or command |
+| F1 / F2 / F3 / F4 | Help, conversation, history or latest artwork in the session |
+| F6 | Focus the prompt |
+| F8 / F11 | Toggle fitted canvas or enter/leave inspection |
+| Ctrl+K | Skip the animation |
+| Ctrl+Y / Ctrl+S | Copy or save the current grid |
+| Ctrl+P / Ctrl+N | Recall older prompts or return toward your draft |
+| ↑/↓ / Enter in History | Navigate or reopen |
+| Space / Ctrl+A in History | Mark or unmark an entry, or mark all |
+| Ctrl+D in History | Request deletion |
+| Y / N / Esc at the deletion prompt | Confirm or cancel |
+| Esc / Ctrl+C | Cancel or return, or exit the app |
+
+Type `/` for suggestions and press Right to complete a command. Try `/text hello` for local lettering, `/animation quick` for a shorter reveal, `/context` for the current artwork's direction, and `/stats` for diagnostics. Use `/back` to revisit earlier work or `/new` to start a fresh conversation. Deleted entries are removed from history navigation. If you delete the currently displayed artwork, the canvas stays open for viewing or exporting until you replace it. [Full command and configuration reference](docs/commands.md)
 
 ## Configuration and privacy
 
@@ -145,6 +215,8 @@ Run `asciigen --doctor`. Check `ollama list` for the planner and rerun the appro
 Original ASCII//GEN software is available under the [MIT license](LICENSE). [Third-party dependencies and model terms](THIRD_PARTY_NOTICES.md) apply separately. [Release history](CHANGELOG.md)
 
 ## Support
+
+[Add your own screenshots or a reveal GIF](assets/screenshots/README.md). The image references above are ready to enable when files are available.
 
 [Report a problem](https://github.com/axtr05/asciigen/issues) with a minimal example and your platform details. Remove private prompts, paths and credentials before sharing logs.
 

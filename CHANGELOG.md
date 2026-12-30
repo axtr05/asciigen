@@ -1,5 +1,10 @@
 # Changelog
 
+## v0.6.2
+
+- Added keyboard selection and confirmed deletion in F3 History, plus `/history clear`. History deletion keeps shared cache assets, exports, settings and installed models.
+- Added a first-artwork walkthrough and expanded the documentation for generation modes, viewing, saving and shortcuts.
+
 ## v0.6.1
 
 First public release of the offline terminal studio. Generate and refine artwork locally, render images and typography, watch a cinematic reveal, and reopen or export character grids.
