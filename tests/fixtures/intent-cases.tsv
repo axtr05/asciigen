@@ -1,0 +1,57 @@
+input	visual_context	intent	path	action
+anime girl	0	generate_visual	fast	-
+banana	1	generate_visual	fast	-
+boy	0	generate_visual	fast	-
+monolith	0	generate_visual	fast	-
+dragon	0	generate_visual	fast	-
+samurai	1	generate_visual	fast	-
+cosmic horror	0	generate_visual	fast	-
+cyberpunk city	0	generate_visual	fast	-
+a lonely samurai standing in the rain	0	generate_visual	deep	-
+draw loneliness as a visual scene	0	generate_visual	deep	-
+a girl looking at the moon	0	generate_visual	deep	-
+a dragon emerging from darkness	1	generate_visual	deep	-
+xqzvtrp	0	generate_visual	fast	-
+extraordinary	1	generate_typography	direct	text
+loneliness	0	generate_typography	direct	text
+supercalifragilisticexpialidocious	0	generate_typography	direct	text
+typeset banana	0	generate_typography	direct	text
+write the word samurai	0	generate_typography	direct	text
+/text @big moon	0	generate_typography	direct	text
+make her look towards the moon	1	modify_previous	deep	-
+please make him face left	1	modify_previous	deep	-
+add rain	1	modify_previous	deep	-
+add a mountain in the background	1	modify_previous	deep	-
+change the background to a city	1	modify_previous	deep	-
+make the previous artwork more detailed	1	modify_previous	deep	-
+make the character look happier	1	modify_previous	deep	-
+render it in charcoal	1	change_style	deep	-
+change the style to watercolor	1	change_style	deep	-
+add rain	0	clarification_required	direct	-
+make it darker	1	clarification_required	direct	-
+change it	0	clarification_required	direct	-
+use a different palette	1	clarification_required	direct	-
+generate another variation	1	regenerate	direct	variation
+make another version	1	regenerate	direct	variation
+regenerate with the same seed	1	regenerate	direct	regenerate
+render it at 480 columns	1	rerender	direct	columns
+render it at 999 columns	1	clarification_required	direct	-
+increase the ASCII resolution	1	rerender	direct	larger
+increase the ASCII detail	1	rerender	direct	ultra
+make the ASCII contrast stronger	1	rerender	direct	contrast
+change the character palette to .:+#@	1	rerender	direct	palette
+darken the ASCII	1	rerender	direct	tone
+render it using Braille	1	change_render_mode	direct	braille
+make it monochrome	1	change_render_mode	direct	mono
+use the same composition but make it monochrome	1	change_render_mode	direct	mono
+switch to quality mode	0	change_quality	direct	quality
+use balanced	1	change_quality	direct	balanced
+export at 480 columns	1	export	direct	save
+save it	1	export	direct	save
+/save original	1	export	direct	save
+return to the previous artwork	1	application_command	direct	back
+/context	1	application_command	direct	context
+/new	1	application_command	direct	new
+/whoknows	0	application_command	direct	whoknows
+/regenerate	1	regenerate	direct	regenerate
+/rerender	1	rerender	direct	rerender

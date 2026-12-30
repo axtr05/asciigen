@@ -1,0 +1,144 @@
+# Studio commands
+
+Run `asciigen` to open the offline studio. Run `asciigen --help` for CLI flags or `asciigen --offline --demo --tui` for a model-free demo. [Setup and CLI examples](../README.md)
+
+Type `/` to see matches, narrow them with more letters and press Right at the end of the input to accept the suggested command. Ordinary prompts remain free text.
+
+| Keys | Action |
+| --- | --- |
+| Enter | Send the current prompt or command |
+| Ctrl+P / Ctrl+N | Recall older or newer prompts and return to the draft |
+| F1 / F2 / F3 | Toggle help, the session transcript or persistent history |
+| ↑ ↓ and Enter in history | Select and reopen a work |
+| F4 | Return to the latest completed generation in this conversation |
+| F6 | Return to the input, including from inspection |
+| F8 / F11 | Toggle fit versus full canvas / enter or leave inspection |
+| Tab, then arrows and PgUp/PgDn | Focus the canvas from the input and scroll it. F11 focuses it directly |
+| Ctrl+K | Skip the current reveal |
+| Esc | Close an open panel, otherwise cancel active work or leave inspection |
+| Ctrl+Y / Ctrl+S | Request plain-text copy / save the displayed static grid |
+| Ctrl+C | Quit |
+
+F2 retains prompts, completion IDs and responses during the session. F3 shows the last 100 stored prompts across sessions. Use `/history ID` to open a specific entry while its cache files remain available. The displayed dimensions count character columns and rows. Smaller fitted grids show less detail. ASCII copies and exports contain plain text. The interactive monochrome view applies ANSI shading on screen. `/save original` uses the initial grid even after resizing. `/save max` uses the retained image, including from a fitted view. Explicit color and gray modes save styled .ans files. Copy strips styling and retains spaces. On Wayland a successful process exit confirms that wl-copy accepted the text. Terminal clipboard requests (OSC 52) have no success acknowledgement here. A failed wl-copy reports an error. Use Ctrl+S if paste is unavailable.
+
+In fit mode, the display balances shared blank edge columns on ASCII grids. F8 shows the full canvas with its original margins. Copies and saves retain the underlying whitespace in either view. During a font change, wait for the dimensions in the status line to settle. The studio refits from the existing image without asking the models to generate it again.
+
+New typography uses the configured local font and printable ASCII. Long words wrap across centered lines. Very small windows or lengthy prompts fall back to wrapped text. Use `/text @slant extraordinary` for the earlier lettering. Saved entries retain their font when reopened.
+
+## Slash commands
+
+| Command | Action |
+| --- | --- |
+| `/help` | Open the scrollable keyboard and command guide |
+| `/clear` | Clear the viewport and session log |
+| `/exit` | Close studio |
+| `/list` | List recent stored works |
+| `/fast` | Single-step turbo and fast planner |
+| `/balanced` | Four-step Turbo at 512×512 |
+| `/quality` | Conventional SDXL at 1024×1024 with 28 steps |
+| `/think` | Toggle deep planner |
+| `/mono` | Monochrome ascii |
+| `/color` | True-color ansi |
+| `/ascii` | Strict ascii |
+| `/gray` | Grayscale ansi |
+| `/blocks` | Unicode blocks |
+| `/braille` | Unicode dots |
+| `/standard` | Target 100×50 |
+| `/high` | Target 160×80 |
+| `/ultra` | Target 240×120 |
+| `/extreme` | Target 320×160 |
+| `/gallery` | Target 400 columns with proportional height |
+| `/master` | Target 480 columns with proportional height |
+| `/animation cinematic\|quick\|instant\|extended` | Choose the reveal for subsequent requests |
+| `/countdown on\|off` | Show or hide the extended preset's final 3–2–1 in the status line |
+| `/motion off\|on` | Disable both reveal and live effects, or restore the selected settings |
+| `/animate` | Toggle live scanline |
+| `/pause` | Pause or resume live scanline |
+| `/skip` | Finish current reveal |
+| `/regenerate` | Repeat previous prompt and seed |
+| `/variation` | Request an unused seed for the previous image prompt |
+| `/save` | Export current art, `/save original` for the initial grid or `/save max` for 480 columns |
+| `/stats` | Show device and render statistics |
+| `/models` | List ollama models |
+| `/settings` | Show preferences |
+| `/text` | Make responsive uppercase ASCII lettering with `/text hello`. Choose `@bold` (default), `@slant`, `@big`, `@small` or `@standard` before the word. |
+| `/history` | Show prompts or /history id to reopen |
+| `/seed` | Set integer or random |
+| `/fit` | Toggle fit versus full canvas |
+| `/speed` | Reveal rate, 0 for instant |
+| `/copy` | Copy displayed artwork |
+| `/full` | Toggle full screen |
+| `/cancel` | Cancel active work |
+
+For example, use `/seed 187`, `/seed random`, `/speed 2`, `/text @small Terminal`, `/history 1`, or `/save max`. Full canvas enables horizontal and vertical scrolling. The live animation dims one row every 800 ms. Both spellings, `/animate` and `/pause`, toggle it. Copy and export read the static character grid.
+
+Ctrl+K or `/skip` finishes playback and records the completed artwork. Esc or `/cancel` cancels the request and restores the prior artwork. Text entered during playback stays in the input field when submitted. Press Enter again after completion to send it. Resizing a fitted reveal finishes playback and fits the source to the new bounds. In full-canvas mode the viewport scrolls. `/animation instant` skips playback while allowing an explicitly enabled live effect. `/motion off` also pauses the live timer. Preferences survive restart and artwork navigation.
+
+## Conversation
+
+| Command | Effect |
+| --- | --- |
+| `/context` | Show the active subject, direction, seed, render mode and recent scene edits |
+| `/back` | Return to the previous completed artwork in this session |
+| `/history ID` | Restore a persisted artwork and its saved settings and plan when available |
+| `/new`, `/clear` | Reset active context, viewport, navigation stack and visible log and keep stored history, cache, exports and preferences |
+| `/rerender` | Run the current source through the renderer with the active settings |
+| `/larger`, `/columns 480` | Increase to the next width or select 1–480 columns with proportional height and scrolling |
+| `/palette .:+#@` | Set printable ASCII glyphs and rerender |
+| `/contrast`, `/tone dark`, `/tone light` | Adjust character rendering on the custom backend |
+
+“Make another version” uses a fresh seed. “Regenerate with the same seed” reuses the active plan and seed. “Make her look towards the moon” generates a new source from retained direction. “Use Braille” and “export at 480 columns” work from the current source. For “make it darker”, answer “lighting” or “ASCII” to choose which part to change.
+
+## CLI reference
+
+Run `asciigen` for the studio. Choose at most one input or diagnostic. Single-artwork commands write the grid to stdout and status to stderr. On Windows, use the studio's save commands for exact UTF-8 files across PowerShell versions.
+
+| Argument | Behavior |
+| --- | --- |
+| `-h`, `--help` | Print available flags and exit |
+| `--demo` | Render a procedural relief sphere locally |
+| `--image PATH` | Convert an image readable by Pillow, up to 32 megapixels |
+| `--text "HELLO"` | Force local typography |
+| `--prompt "banana"` | Route a prompt through the generation pipeline |
+| `--doctor` | Print JSON with hardware, font, CUDA and Ollama inventory |
+| `--benchmark` | Measure CPU rendering, cache reuse, reveal computation and process memory on the demo |
+| `--tui` | Open the input in the interactive studio |
+| `--offline` | Explicitly select the default local-only inference behavior |
+| `--generation configured`, `fast`, `balanced`, `quality` | Use TOML settings or select a source model preset. Fast and balanced use Turbo at 512² with 1 and 4 steps. Quality uses Base at 1024² with 28 steps |
+| `--quality standard`, `high`, `ultra`, `extreme`, `gallery`, `master` | Select a character canvas as in the slash command table |
+| `--columns 320` | Set a width from 1 to 640 with proportional height. The renderer caps width-led output at 500,000 cells |
+| `--full` | Use the full canvas without fitting to the terminal |
+| `--seed 187` | Set a seed from 0 through 4294967295 |
+| `--config PATH` | Load a specific UTF-8 TOML file |
+| `--profile` | Collect synchronized timings on stderr or via `/stats` |
+
+```bash
+asciigen --offline --demo --quality standard
+asciigen --image portrait.png --columns 480 --full
+asciigen --generation balanced --prompt "a lone samurai" --seed 187 --tui
+asciigen --config config.example.toml --text hello
+```
+
+## Configuration
+
+In an editable checkout use `config.toml` beside `pyproject.toml`. Installed wheels use `$XDG_DATA_HOME/asciigen` or `~/.local/share/asciigen` under the user's home directory on either platform. This base contains `outputs/`, `assets/` and `.runtime/`. An image in the assets directory with a matching subject stem can provide a local source. `ASCIIGEN_HOME` relocates the database and artwork cache. The GPU lock stays in the base runtime folder. `--config` takes precedence over `ASCIIGEN_CONFIG`, then the default TOML file. [Example settings](../config.example.toml)
+
+| Keys | Values and behavior |
+| --- | --- |
+| `model`, `deep_model`, `deep` | Local Ollama tags for normal and detailed planning (both qwen3:8b), and deep planning switch |
+| `generation`, `checkpoint`, `profile`, `revision` | Default configured mode uses a local checkpoint, turbo or sdxl profile and main revision. Named presets override checkpoint, revision, profile, steps, resolution and scheduler |
+| `resolution`, `steps`, `negative_prompt`, `seed` | Square source size 512–1024 in multiples of 64, 1–50 steps, up to 300 negative prompt characters for Base, and an optional unsigned 32-bit seed |
+| `prefetch`, `reuse_pipeline`, `ram_floor_mb` | Enable supported OS weight hints, reuse the CPU pipeline, set available RAM threshold in MiB (512–32768, default 2304) |
+| `reserve_mb`, `offload`, `scheduler`, `timing` | Free VRAM reserve 128–4096 MiB (640), auto/sequential/group offload, checkpoint/dpm scheduler, synchronized timing |
+| `cache_mb` | Image and grid cache budget 1–8192 MiB (512) |
+| `preset`, `canvas_width`, `canvas_height`, `fit` | Canvas name, optional bounds of 1–640 columns and 1–320 rows, fit to available space |
+| `mode`, `backend`, `palette` | ascii, color, gray, blocks or braille. Custom backend by default, optional chafa. Palette uses 2–128 printable ASCII characters with at least two distinct glyphs |
+| `font`, `font_px`, `cell_ratio` | Local font path, raster size 8–40 (16), cell width / height override 0.2–1.5 |
+| `quality`, `candidates`, `shape_weight`, `refine_neighbors` | Quality search, 1–4 candidates (3), shape matching weight 0–3 (0.8), neighbor refinement. With no explicit steps, quality also sets configured Turbo to 4 vs 1 and Base to 28 vs 18 steps |
+| `dither`, `contrast_strength`, `local_contrast`, `gamma` | none/ordered/floyd, contrast 0.5–2, local enhancement, tone exponent 0.4–2 |
+| `terminal_shading` | Enable fitted matching and monochrome screen shading |
+| `animation`, `speed`, `motion`, `countdown`, `live` | cinematic (3.8 s), quick (1.1 s), extended (6.3 s) or instant. Speed multiplier 0–8, motion switch, extended countdown and live scanline |
+
+Saved studio preferences override corresponding defaults for fit, live, generation, preset, mode, quality, deep planning, speed, animation, motion, countdown and seed. Change these through studio commands. To preview defaults with a fresh history, point `ASCIIGEN_HOME` at a new empty directory for one session and use `--config config.example.toml`. Restore the previous environment variable to return to the original history.
+
+Windows clipboard requests use Set-Clipboard. `/list ID` also reopens a saved work. Use `/save` for the current static grid, including typography. For image work, `/save max` rerenders the retained source at 480 columns.

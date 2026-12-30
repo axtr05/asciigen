@@ -1,0 +1,9 @@
+# Changelog
+
+## v0.6.1
+
+First public release of the offline terminal studio. Generate and refine artwork locally, render images and typography, watch a cinematic reveal, and reopen or export character grids.
+
+The public source snapshot derives from local stable commit `36eca0e` and accepted candidate `958cec7`. It starts an independent history with public documentation, packaging, setup scripts, Windows compatibility changes and CPU CI. Portable procedural test images replace private comparison artifacts.
+
+The accepted Linux candidate passed 161 tests including five hardware checks and all eleven user acceptance checks on Omarchy and Alacritty. Local stable packaging verification passed 156 with the five hardware cases skipped. These measurements predate the public snapshot.

@@ -1,0 +1,44 @@
+name: Checks
+on:
+  push:
+    branches: [main]
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  cpu:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    env:
+      PYTHONUTF8: '1'
+      ASCIIGEN_GPU_TEST: '0'
+      HF_HUB_OFFLINE: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install on Linux
+        if: runner.os == 'Linux'
+        run: ./scripts/setup.sh --dev
+      - name: Install on Windows
+        if: runner.os == 'Windows'
+        run: ./scripts/setup.ps1 -Dev
+      - if: runner.os == 'Windows'
+        run: '"$PWD\.venv\Scripts" >> $env:GITHUB_PATH'
+      - if: runner.os == 'Linux'
+        run: echo "$PWD/.venv/bin" >> "$GITHUB_PATH"
+      - run: python -m pip check
+      - run: asciigen --offline --demo
+      - run: python -m pytest -q -ra
+      - run: ruff check
+      - run: ruff format --check
+      - if: runner.os == 'Linux'
+        run: mypy
+      - run: python -m pip wheel --no-deps -w dist .

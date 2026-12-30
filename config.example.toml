@@ -1,0 +1,22 @@
+model = "qwen3:8b"
+deep_model = "qwen3:8b"
+checkpoint = "stabilityai/sdxl-turbo"
+profile = "turbo"
+preset = "ultra"
+resolution = 512
+reserve_mb = 640
+cache_mb = 512
+
+# Set false to use uniform terminal ink and the original fitted ASCII match.
+# terminal_shading = true
+
+# Optional exact bounds and measured width/height of one terminal cell.
+# canvas_width = 192
+# canvas_height = 96
+# cell_ratio = 0.5
+
+# Quality rendering compares three candidates against a font-calibrated reconstruction.
+# font_px = 16
+# candidates = 3
+# refine_neighbors = true
+# shape_weight = 0.8
