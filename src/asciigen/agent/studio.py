@@ -4,6 +4,7 @@ import secrets
 import time
 from dataclasses import dataclass, field
 from enum import StrEnum, auto
+from pathlib import Path
 
 from PIL import Image, ImageOps
 from pydantic import BaseModel, ConfigDict, Field
@@ -14,6 +15,7 @@ from asciigen.config import ROOT, Settings
 from asciigen.engine.animation import Cancelled, Control, typography
 from asciigen.engine.evaluate import ANSI, evaluate, select_render
 from asciigen.engine.imagegen import PipelineSlot, device_lease, generate, snapshot
+from asciigen.engine.precision import Grid, Spec, convert, fitted
 from asciigen.engine.render import compact_grid, dimensions, font_file, snapshot_geometry
 from asciigen.engine.store import Store, key
 
@@ -71,13 +73,59 @@ class Result:
     settings: Settings | None = None
     history_id: int | None = None
     font: str = "slant"
+    master: Grid | None = None
+    preview: Grid | None = None
+
+
+def local_path(value):
+    import os
+    import shlex
+    from urllib.parse import unquote, urlsplit
+
+    text = str(value).strip()
+    if not text or not text.isprintable():
+        raise ValueError("Enter a local image path")
+    if text.startswith("file://"):
+        url = urlsplit(text)
+        if url.netloc not in ("", "localhost"):
+            raise ValueError("Use a local file")
+        text = unquote(url.path)
+        if os.name == "nt":
+            text = text.lstrip("/")
+    elif len(text) > 1 and text[0] in ("'", '"') and text[-1] == text[0]:
+        text = text[1:-1]
+    elif os.name != "nt" and "\\ " in text:
+        parts = shlex.split(text)
+        if len(parts) == 1:
+            text = parts[0]
+    if not text.isprintable() or text.startswith(("//", r"\\")):
+        raise ValueError("Use a local image file")
+    return Path(text).expanduser()
 
 
 def read_image(path):
-    with Image.open(path) as im:
-        if im.width * im.height > 32_000_000:
-            raise ValueError("Image exceeds 32 megapixels")
-        return ImageOps.exif_transpose(im).convert("RGB")
+    path = Path(path).expanduser()
+    if not path.is_file():
+        raise FileNotFoundError("Image file not found")
+    if path.stat().st_size > 128 * 2**20:
+        raise ValueError("Image file exceeds 128 MiB")
+    try:
+        with Image.open(path, formats=("PNG", "JPEG", "WEBP", "BMP", "TIFF", "GIF")) as im:
+            if im.width * im.height > 32_000_000:
+                raise ValueError("Image exceeds 32 megapixels")
+            if getattr(im, "is_animated", False) or getattr(im, "n_frames", 1) != 1:
+                raise ValueError("Choose a static, single-frame image")
+            oriented = ImageOps.exif_transpose(im)
+            if "A" in oriented.getbands() or "transparency" in oriented.info:
+                rgba = oriented.convert("RGBA")
+                rgb = Image.new("RGB", oriented.size)
+                rgb.paste(rgba, mask=rgba.getchannel("A"))
+                return rgb
+            return oriented.convert("RGB")
+    except (Image.DecompressionBombError, OSError, SyntaxError) as exc:
+        raise ValueError(
+            "Corrupt or unsupported image. Try PNG, JPEG, WebP, BMP, TIFF or static GIF."
+        ) from exc
 
 
 def asset(text):
@@ -96,6 +144,7 @@ def asset(text):
 
 
 class SavedContext(BaseModel):
+    precision: Spec | None = None
     plan: Plan | None = None
     settings: Settings
     font: str = "slant"
@@ -108,8 +157,39 @@ class Studio:
         self.slot = slot or PipelineSlot()
         self.state = State.IDLE
 
+    def precision(self, image, spec, control, log, bounds=None):
+        control.check()
+        ik = key("import", image.size, hashlib.sha256(image.tobytes()).hexdigest())
+        ak = key("precision-v1", ik, spec.model_dump(), self.s.font or font_file(), self.s.font_px)
+        grid = Grid.unpack(spec, self.store.get(ak))
+        hit = grid is not None
+        if not hit:
+            grid = convert(image, self.s, spec, control.check, log)
+        preview = fitted(image, self.s, grid, bounds, control.check)
+        control.check()
+        log("Caching local artwork")
+        if not hit or self.store.get(ik) is None:
+            self.store.put(ik, image)
+        if not hit:
+            self.store.put(ak, grid.data.tobytes())
+        control.check()
+        return Result(
+            f"Image · {spec.mode.upper()} · {spec.width}×{spec.height}",
+            0,
+            grid.text(),
+            image,
+            report=spec.model_dump(),
+            cache_hit=hit,
+            image_key=ik,
+            art_key=ak,
+            settings=self.s.model_copy(),
+            master=grid,
+            preview=preview,
+        )
+
     def remember(self, result):
         meta = SavedContext(
+            precision=result.master.spec if result.master else None,
             plan=result.plan,
             settings=result.settings,
             font=result.font,
@@ -134,7 +214,12 @@ class Studio:
         context = SavedContext.model_validate(meta or {"settings": self.s})
         idx, prompt, seed, ik, ak = row
         im = self.store.get(ik) if ik else None
-        art = self.cached_art(ak, context.settings)
+        master = None
+        if context.precision:
+            master = Grid.unpack(context.precision, self.store.get(ak))
+            art = master.text() if master else None
+        else:
+            art = self.cached_art(ak, context.settings)
         if (ik and not isinstance(im, Image.Image)) or art is None:
             raise ValueError("Artwork evicted from the local cache")
         return Result(
@@ -149,6 +234,7 @@ class Studio:
             settings=context.settings,
             history_id=idx,
             font=context.font,
+            master=master,
         )
 
     def run(

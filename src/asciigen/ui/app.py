@@ -27,8 +27,10 @@ from asciigen.engine.animation import (
     typography,
 )
 from asciigen.engine.evaluate import ANSI, select_render
+from asciigen.engine.precision import fitted
 from asciigen.engine.render import font_file
 from asciigen.ui.artwork import Artwork, ink_styles, margin_shift
+from asciigen.ui.importer import Importer
 from asciigen.ui.local import copy_grid, inventory
 
 BUSY_COMMANDS = {
@@ -80,7 +82,8 @@ COMMANDS = {
     "pause": "pause or resume live scanline",
     "skip": "finish current reveal",
     "regenerate": "repeat previous prompt and seed",
-    "save": "export current art (max for 480 columns, original for the initial canvas)",
+    "image": "[local path] · convert an image to RGB or grayscale ASCII",
+    "save": "original/max · precision images also support txt, ansi, png [4k], html, svg",
     "stats": "show device and render statistics",
     "models": "list Ollama models",
     "settings": "show preferences",
@@ -312,14 +315,28 @@ class StudioApp(App):
             self.status(str(msg).split("\n")[0])
 
     def show_art(self, art, result=None):
+        active = result or self.result
+        canvas = self.query_one(Artwork)
+        canvas.precision = None
+        if active and active.master:
+            current = active.preview or active.master
+            canvas.precision = current
+            w, h = current.spec.size
+            canvas.styles.width = w
+            canvas.styles.height = h
+            canvas.update("")
+            canvas.refresh()
+            self.grid = f"{w}×{h}"
+            if active.preview:
+                self.grid += f"   master {active.master.spec.width}×{active.master.spec.height}"
+            self.chrome()
+            return w, h
         grid = Text.from_ansi(art, no_wrap=True, overflow="ignore")
         rows = grid.plain.splitlines()
         width = max(map(cell_len, rows), default=0)
         grid_size = f"{width}×{len(rows)}" if rows else ""
         changed = self.grid != grid_size
         self.grid = grid_size
-        canvas = self.query_one(Artwork)
-        active = result or self.result
         canvas.shades = None
         canvas.shift = 0
         if (
@@ -388,6 +405,8 @@ class StudioApp(App):
         self.chrome()
 
     def check_action(self, action, parameters):
+        if isinstance(self.screen, Importer) and action != "quit":
+            return False
         if action.startswith("history_"):
             if self.panel != "history" or not self.query_one("#history").has_focus:
                 return False
@@ -496,6 +515,7 @@ class StudioApp(App):
         retained=None,
         edit=False,
         source_key="",
+        spec=None,
     ):
         if self.busy:
             self.message("Generation active · Esc to cancel")
@@ -505,17 +525,19 @@ class StudioApp(App):
         self.control = Control()
         self.control.profile = self.studio.s.timing
         self.active_prompt = self.request_line or prompt
-        self.status("Understanding concept")
+        self.status("Matching glyphs" if spec else "Understanding concept")
         self.query_one("#conversation", RichLog).write(
             Text("❯ " + plain_label(self.active_prompt), "bold #cbb4f4")
         )
         # Let the compact prompt release its padding before capturing bounds.
         self.call_after_refresh(
             self.run_worker,
-            partial(self.work, prompt, image, text, font, seed, fresh, retained, edit, source_key),
+            partial(
+                self.work, prompt, image, text, font, seed, fresh, retained, edit, source_key, spec
+            ),
         )
 
-    async def work(self, prompt, image, text, font, seed, fresh, retained, edit, source_key):
+    async def work(self, prompt, image, text, font, seed, fresh, retained, edit, source_key, spec):
         s = self.studio.s.model_copy()
         if seed is not None:
             s.seed = seed
@@ -535,30 +557,42 @@ class StudioApp(App):
                     "Rendering": "Refining ASCII" if s.mode == "ascii" else "Rendering characters",
                     "Validating": "Checking artwork",
                 }
-                if message in stages:
+                if spec:
+                    self.status(message)
+                elif message in stages:
                     self.status(stages[message])
                 elif message.startswith("Diffusion ·"):
                     self.status(message.replace("Diffusion", "Generating image"))
 
         try:
-            result = await asyncio.to_thread(
-                worker.run,
-                prompt,
-                image=image,
-                text=text,
-                bounds=bounds,
-                font=font,
-                control=self.control,
-                record=False,
-                retained=retained,
-                edit=edit,
-                source_key=source_key,
-                fresh=fresh,
-                log=lambda m: loop.call_soon_threadsafe(progress, m),
-            )
+            if spec:
+                result = await asyncio.to_thread(
+                    worker.precision,
+                    image,
+                    spec,
+                    self.control,
+                    lambda m: loop.call_soon_threadsafe(progress, m),
+                    bounds,
+                )
+            else:
+                result = await asyncio.to_thread(
+                    worker.run,
+                    prompt,
+                    image=image,
+                    text=text,
+                    bounds=bounds,
+                    font=font,
+                    control=self.control,
+                    record=False,
+                    retained=retained,
+                    edit=edit,
+                    source_key=source_key,
+                    fresh=fresh,
+                    log=lambda m: loop.call_soon_threadsafe(progress, m),
+                )
             self.query_one("#viewport").scroll_home(animate=False)
             reveal_start = time.perf_counter()
-            if reveal_duration(s) and not self.control.skip.is_set():
+            if not spec and reveal_duration(s) and not self.control.skip.is_set():
                 self.revealing = True
                 try:
                     await self.play_reveal(result, s)
@@ -667,7 +701,7 @@ class StudioApp(App):
 
     async def action_copy(self):
         if self.result and not self.busy:
-            plain = Text.from_ansi(self.result.art).plain
+            plain = self.result.art if self.result.master else Text.from_ansi(self.result.art).plain
             self.message(await copy_grid(plain, self.copy_to_clipboard))
         elif not self.busy:
             self.message("Create or reopen an artwork first")
@@ -680,9 +714,40 @@ class StudioApp(App):
         else:
             self.message(f"Saved {path}")
 
+    def export_precision(self, arg):
+        parts = arg.lower().split()
+        if len(parts) > 2:
+            raise ValueError("Use /save png [1080p|4k|8k|WxH]")
+        fmt = parts[0] if parts else "txt"
+        if fmt in {"max", "original"} and len(parts) == 1:
+            fmt = "txt"
+        self.busy = True
+        self.control = Control()
+        self.status("Exporting master · Esc cancel")
+        self.run_worker(self.write_master(self.result, fmt, parts[1] if len(parts) > 1 else ""))
+
+    async def write_master(self, result, fmt, pixels):
+        try:
+            path = await asyncio.to_thread(
+                self.studio.store.export_master, result, fmt, pixels, self.control.check
+            )
+            self.status(f"Saved {path}")
+        except Cancelled:
+            self.status("Export cancelled")
+        except Exception as exc:
+            self.status(f"Save failed · {exc}")
+        finally:
+            self.busy = False
+            if self.is_running and self.query("#viewport"):
+                self.chrome()
+                self.schedule_resize()
+
     def action_save(self):
         if self.result and not self.busy:
-            self.export(self.result.art)
+            if self.result.master:
+                self.export_precision("")
+            else:
+                self.export(self.result.art)
         elif not self.busy:
             self.message("Create or reopen an artwork first")
 
@@ -722,7 +787,7 @@ class StudioApp(App):
 
     async def resize_art(self):
         r = self.result
-        if self.busy or r is None:
+        if self.busy or r is None or isinstance(self.screen, Importer):
             return
         revision = self.revision
         self.resize_control = Control()
@@ -737,7 +802,10 @@ class StudioApp(App):
                 self.message(f"Resize failed · {exc}")
 
     async def refit(self, r, s, bounds, revision, control):
-        if r.image is None:
+        if r.master:
+            preview = await asyncio.to_thread(fitted, r.image, s, r.master, bounds, control.check)
+            art = r.art
+        elif r.image is None:
             art = await asyncio.to_thread(
                 typography,
                 r.prompt,
@@ -749,7 +817,9 @@ class StudioApp(App):
         else:
             art, report = await asyncio.to_thread(select_render, r.image, s, bounds, control.check)
         if revision == self.revision and r is self.result and not self.busy:
-            if r.image is not None:
+            if r.master:
+                r.preview = preview
+            elif r.image is not None:
                 r.report = report
             r.art = art
             width, height = self.show_art(art)
@@ -764,7 +834,13 @@ class StudioApp(App):
                 )
 
     def live_tick(self):
-        if self.result and self.studio.s.motion and self.studio.s.live and not self.busy:
+        if (
+            self.result
+            and not self.result.master
+            and self.studio.s.motion
+            and self.studio.s.live
+            and not self.busy
+        ):
             t = Text.from_ansi(self.result.art, no_wrap=True, overflow="ignore")
             rows = t.plain.splitlines(keepends=True)
             if not rows:
@@ -838,6 +914,13 @@ class StudioApp(App):
             self.start(decision.argument, text=True)
         else:
             await self.command(decision.action, decision.argument)
+
+    def imported(self, selection):
+        if selection:
+            image, spec = selection
+            self.start("Local image", image, spec=spec)
+        else:
+            self.schedule_resize()
 
     def reopen(self, result):
         self.result = result
@@ -918,7 +1001,13 @@ class StudioApp(App):
             self.query_one("#conversation", RichLog).clear()
             self.check_device()
             self.status("New conversation")
+        elif cmd == "image":
+            self.invalidate_resize()
+            self.push_screen(Importer(arg, s.model_copy()), self.imported)
         elif cmd == "save":
+            if self.result and self.result.master:
+                self.export_precision(arg)
+                return
             if arg not in {"", "original", "max"}:
                 raise ValueError("Use /save, /save original or /save max")
             if arg == "max" and self.result and self.result.image is None:

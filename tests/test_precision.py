@@ -1,0 +1,230 @@
+import asyncio
+import re
+import xml.etree.ElementTree as ET
+
+import numpy as np
+import pytest
+from PIL import Image
+from textual.widgets import Input
+
+from asciigen.agent.studio import Studio, local_path, read_image
+from asciigen.cli import main
+from asciigen.config import Settings
+from asciigen.engine import store
+from asciigen.engine.animation import Cancelled, Control
+from asciigen.engine.grid_export import canvas_size, export, raster
+from asciigen.engine.precision import Grid, convert, dimensions
+from asciigen.engine.render import demo
+from asciigen.ui.app import StudioApp
+from asciigen.ui.importer import Importer
+
+
+@pytest.fixture
+def settings():
+    return Settings(cell_ratio=0.5)
+
+
+def test_file_input(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    for fmt in ("png", "jpeg", "webp", "tiff", "bmp", "gif"):
+        path = tmp_path / ("a  picture." + fmt)
+        Image.new("RGB", (20, 17), "red").save(path)
+        before = path.read_bytes()
+        for value in (path.as_uri(), '"' + str(path) + '"', path.name):
+            assert read_image(local_path(value)).size == (20, 17)
+        assert path.read_bytes() == before
+    alpha = Image.new("RGBA", (10, 20), (150, 20, 10, 0))
+    alpha.putpixel((0, 0), (100, 200, 0, 128))
+    alpha.save("alpha.png")
+    im = read_image("alpha.png")
+    assert im.getpixel((0, 0)) == (50, 100, 0) and im.getpixel((1, 1)) == (0, 0, 0)
+    exif = Image.Exif()
+    exif[274] = 6
+    im.save("rot.jpg", exif=exif)
+    assert read_image("rot.jpg").size == (20, 10)
+    im.save("multi.gif", save_all=True, append_images=[Image.new("RGB", im.size, "red")])
+    with pytest.raises(ValueError, match="static"):
+        read_image("multi.gif")
+    with pytest.raises(FileNotFoundError):
+        read_image("missing")
+    path.write_bytes(b"corrupt")
+    with pytest.raises(ValueError, match="Corrupt"):
+        read_image(path)
+    with path.open("wb") as stream:
+        stream.truncate(129 * 2**20)
+    with pytest.raises(ValueError, match="128 MiB"):
+        read_image(path)
+
+
+def test_grid_geometry_and_cancellation(settings):
+    im = demo()
+    spec = dimensions(im, settings, "rgb", "maximum")
+    assert spec.size == (3840, 1920)
+    assert dimensions(im, settings, "rgb", 4000).size == (4000, 2000)
+    with pytest.raises(ValueError):
+        dimensions(im, settings, "rgb", 4096)
+    tall = im.resize((64, 1024))
+    spec = dimensions(tall, settings, "gray", "maximum")
+    assert spec.height == 8 * spec.width and spec.width * spec.height <= 8_000_000
+    control = Control()
+    with pytest.raises(Cancelled):
+        convert(
+            im,
+            settings,
+            dimensions(im, settings, "rgb", 240),
+            control.check,
+            lambda _: control.stop.set(),
+        )
+
+
+def test_character_color_and_exports(tmp_path, settings):
+    im = Image.new("RGB", (96, 64), "#f05012")
+    im.paste("#30d0ef", (0, 0, 48, 64))
+    spec = dimensions(im, settings, "rgb", 48)
+    grid = convert(im, settings, spec)
+    assert grid.data.shape == (16, 48, 7)
+    assert all(32 <= ord(c) <= 126 for c in grid.text().replace("\n", ""))
+    assert not grid.data.flags.writeable
+    assert np.all(np.any(grid.data[:, :, 1:4] != grid.data[:, :, 4:], axis=2))
+    gray = convert(im, settings, dimensions(im, settings, "gray", 48))
+    assert np.array_equal(gray.data[:, :, 1::3], gray.data[:, :, 3::3])
+    assert np.array_equal(gray.data[:, :, 2::3], gray.data[:, :, 3::3])
+    assert np.abs(np.array(raster(grid, settings).resize(im.size), float) - np.array(im)).mean() < 8
+    assert canvas_size(spec, "8k") == (7680, 4320)
+    for ext in ("png", "html", "svg", "txt", "ansi"):
+        path = export(
+            tmp_path / ("example." + ext), grid, settings, "320x200" if ext == "png" else ""
+        )
+        with pytest.raises(FileExistsError):
+            export(path, gray, settings)
+        if ext == "png":
+            png = Image.open(path)
+            assert png.size == (320, 200) and png.getpixel((0, 0)) == (0, 0, 0)
+            assert len(png.getcolors(100000)) > 2
+        elif ext == "svg":
+            root = ET.parse(path)
+            assert "".join(root.getroot().itertext()).replace("\n", "") == grid.text().replace(
+                "\n", ""
+            )
+        elif ext == "html":
+            assert path.read_text().count("<span") == 48 * 16
+        else:
+            assert re.sub(r"\x1b\[[0-9;]+m", "", path.read_text()) == grid.text() + "\n"
+    with pytest.raises(ValueError):
+        export(tmp_path / "a.png", grid, settings, "99999x99999")
+
+    def cancel():
+        if (tmp_path / "b.png").exists():
+            raise Cancelled()
+
+    with pytest.raises(Cancelled):
+        export(tmp_path / "b.png", grid, settings, check=cancel)
+    assert not (tmp_path / "b.png").exists()
+
+
+def test_history_restart_and_integrity(tmp_path, settings):
+    studio = Studio(settings, store.Store(tmp_path))
+    im = demo()
+    spec = dimensions(im, settings, "gray", 128)
+    first, second = [
+        studio.precision(im, spec, Control(), lambda _: None, (80, 24)) for _ in range(2)
+    ]
+    assert not first.cache_hit and second.cache_hit
+    assert first.preview.spec.size == (48, 24)
+    studio.remember(first)
+    studio.remember(second)
+    studio.store.delete_history([first.history_id])
+    restarted = Studio(settings, store.Store(tmp_path))
+    with pytest.raises(ValueError):
+        restarted.restore(first.history_id)
+    restored = restarted.restore(second.history_id)
+    assert np.array_equal(first.master.data, restored.master.data)
+    data = first.master.data.tobytes()
+    assert Grid.unpack(spec, data[1:]) is None
+    restarted.store.put(first.art_key, b"\x1b" + data[1:])
+    with pytest.raises(ValueError):
+        restarted.restore(second.history_id)
+
+
+def test_offline_cli(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    demo().save("test.png")
+    args = [
+        "--offline",
+        "--image",
+        "test.png",
+        "--precision",
+        "gray",
+        "--columns",
+        "700",
+        "--output",
+        "test.txt",
+    ]
+    assert main(args) == 0
+    assert len((tmp_path / "test.txt").read_text().splitlines()[0]) == 700
+    assert main(args) == 1
+    assert main(["--precision", "rgb"]) == 1
+
+
+async def until(predicate):
+    async with asyncio.timeout(6):
+        while not predicate():
+            await asyncio.sleep(0.02)
+
+
+def test_keyboard_import_and_resize(tmp_path, settings, monkeypatch):
+    monkeypatch.setattr("asciigen.ui.app.inventory", lambda _: ("Offline test",))
+    monkeypatch.setattr(store, "ROOT", tmp_path)
+    image = tmp_path / "local  file.png"
+    demo().save(image)
+
+    async def run():
+        studio = Studio(settings, store.Store(tmp_path))
+        app = StudioApp(studio)
+        async with app.run_test(size=(80, 24)) as pilot:
+            box = app.query_one(Input)
+            box.value = "/image"
+            await pilot.press("enter")
+            assert isinstance(app.screen, Importer)
+            app.screen.query_one(Input).value = str(image)
+            await pilot.press("enter")
+            await until(lambda: app.screen.spec is not None)
+            await pilot.press("escape")
+            assert not app.busy and app.result is None
+            box.value = f'/image "{image}"'
+            await pilot.press("enter")
+            await until(lambda: app.screen.spec is not None)
+            await pilot.press("right", "down", "left", "1", "8", "0", "enter")
+            await until(lambda: not app.busy and app.result is not None)
+            result = app.result
+            assert result.master.spec.mode == "gray"
+            assert result.master.spec.size == (180, 90)
+            initial = result.master.data.tobytes()
+            box.value = "keep this draft"
+            await pilot.press("f11", "f8")
+            await until(lambda: result.preview is None)
+            await pilot.pause()
+            viewport = app.query_one("#viewport")
+            viewport.scroll_to(x=79, y=23, animate=False)
+            await pilot.pause()
+            strips = app.screen._compositor.render_strips()
+            assert strips[0].text[:70] == result.art.splitlines()[23][79:149]
+            await pilot.press("f8")
+            for i in [*range(12), *reversed(range(12))]:
+                await pilot.resize_terminal(80 + i * 2, 24 + i)
+            await until(lambda: result.preview is not None and result.preview.spec.size == (46, 23))
+            await pilot.press("escape")
+            await until(lambda: result.preview.spec.size == (40, 20))
+            assert box.value == "keep this draft"
+            assert initial == result.master.data.tobytes()
+            await app.interact("/save max")
+            await until(lambda: not app.busy)
+            saved = next((tmp_path / "outputs").glob("*.txt"))
+            assert saved.read_text() == result.art + "\n"
+            await pilot.press("f3", "enter")
+            await until(lambda: app.result is not result)
+            assert app.result.master.data.tobytes() == initial
+            await pilot.press("f3", "ctrl+d", "y", "escape")
+            assert not studio.store.history() and saved.exists()
+
+    asyncio.run(run())

@@ -26,7 +26,7 @@ def valid_cache_name(k, name):
     return (
         isinstance(k, str)
         and re.fullmatch(r"[A-Za-z0-9_-]+", k)
-        and name in (k + ".txt", k + ".png")
+        and name in (k + ".txt", k + ".png", k + ".grid")
     )
 
 
@@ -61,6 +61,8 @@ class Store:
             obj.save(stream, "PNG")
             data = stream.getvalue()
             ext = ".png"
+        elif isinstance(obj, bytes):
+            data, ext = obj, ".grid"
         else:
             data = obj.encode()
             ext = ".txt"
@@ -100,6 +102,10 @@ class Store:
                     if path.suffix == ".png":
                         with Image.open(path) as im:
                             value = im.convert("RGB")
+                    elif path.suffix == ".grid":
+                        if size > 56_000_000:
+                            raise ValueError("Invalid master size")
+                        value = path.read_bytes()
                     else:
                         value = path.read_bytes().decode()
                 except (OSError, ValueError, Image.DecompressionBombError):
@@ -160,6 +166,19 @@ class Store:
                 row = c.execute("SELECT value FROM settings WHERE key=?", (name,)).fetchone()
                 return json.loads(row[0]) if row else {}
             c.execute("INSERT OR REPLACE INTO settings VALUES(?,?)", (name, json.dumps(value)))
+
+    def export_master(self, result, fmt, pixels, check):
+        from asciigen.engine.grid_export import FORMATS, export
+
+        if fmt not in FORMATS:
+            raise ValueError("Use /save txt, ansi, png, html or svg")
+        directory = ROOT / "outputs"
+        directory.mkdir(parents=True, exist_ok=True)
+        name = time.strftime("%Y%m%d-%H%M%S") + "-" + uuid4().hex[:8] + "." + fmt
+        path = export(directory / name, result.master, result.settings, pixels, check)
+        with self.db() as c:
+            c.execute("INSERT INTO exports VALUES(?,?)", (name, time.time()))
+        return path
 
     def export(self, art):
         directory = ROOT / "outputs"

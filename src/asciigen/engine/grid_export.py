@@ -1,0 +1,141 @@
+"""Static exports built exclusively from the printable grid and its two colors."""
+
+import re
+import shutil
+from html import escape
+from pathlib import Path
+
+import psutil
+from PIL import Image
+
+from asciigen.engine.ink import atlas
+from asciigen.engine.quality import PRINTABLE
+from asciigen.engine.render import font_file
+
+SIZES = {"1080p": (1920, 1080), "4k": (3840, 2160), "8k": (7680, 4320)}
+FORMATS = {"txt", "ans", "ansi", "png", "svg", "html"}
+
+
+def canvas_size(spec, pixels):
+    if not pixels:
+        scale = min(10, 7680 / spec.width, 7680 * spec.aspect / spec.height)
+        return max(1, round(spec.width * scale)), max(1, round(spec.height * scale / spec.aspect))
+    if pixels.lower() in SIZES:
+        return SIZES[pixels.lower()]
+    if re.fullmatch(r"[1-9][0-9]{0,4}[xX][1-9][0-9]{0,4}", pixels):
+        w, h = map(int, pixels.lower().split("x"))
+        if w * h <= 40_000_000 and max(w, h) <= 16384:
+            return w, h
+    raise ValueError("Use 1080p, 4k, 8k or WIDTHxHEIGHT up to 40 MP and 16384 per side")
+
+
+def raster(grid, settings, pixels="", check=lambda: None):
+    spec = grid.spec
+    w, h = spec.size
+    width, height = canvas_size(spec, pixels)
+    if width * height * 8 + 128 * 2**20 > psutil.virtual_memory().available // 2:
+        raise ValueError("Insufficient RAM for PNG. Choose a smaller canvas.")
+    scale = min(width / w, height * spec.aspect / h)
+    rw, rh = max(1, round(w * scale)), max(1, round(h * scale / spec.aspect))
+    result = Image.new("RGB", (width, height))
+    masks = atlas(PRINTABLE, settings.font or font_file(), settings.font_px)
+    _, ch, cw = masks.shape
+    # Sample consecutive native glyph strips at continuous output coordinates.
+    # Each strip contains complete input rows, including fractional end cells.
+    step = max(1, int(1_000_000 / (w * cw * ch) * rh / h))
+    for y in range(0, rh, step):
+        check()
+        end = min(y + step, rh)
+        top, bottom = y * h // rh, (end * h + rh - 1) // rh
+        rows = grid.data[top:bottom]
+        alpha = masks[rows[:, :, 0] - 32].astype("uint16")
+        planes = []
+        for c in range(3):
+            values = (
+                alpha * rows[:, :, 1 + c, None, None]
+                + (255 - alpha) * rows[:, :, 4 + c, None, None]
+                + 127
+            ) // 255
+            planes.append(
+                Image.fromarray(values.transpose(0, 2, 1, 3).reshape(-1, w * cw).astype("uint8"))
+            )
+        box = (
+            0,
+            (y * h / rh - top) * ch,
+            w * cw,
+            min((bottom - top) * ch, (end * h / rh - top) * ch),
+        )
+        part = Image.merge("RGB", planes).resize(
+            (rw, end - y),
+            Image.Resampling.BOX if rw <= w * cw else Image.Resampling.BICUBIC,
+            box=box,
+        )
+        result.paste(part, ((width - rw) // 2, (height - rh) // 2 + y))
+    return result
+
+
+def lines(grid, fmt):
+    w, h = grid.spec.size
+    pitch = 10 / grid.spec.aspect
+    if fmt == "svg":
+        yield f'<svg xmlns="http://www.w3.org/2000/svg" width="{10 * w}" height="{pitch * h:g}" font-family="monospace" font-size="{pitch * 0.8:g}">'
+    elif fmt == "html":
+        yield f'<!doctype html><meta charset="utf-8"><title>ASCII//GEN</title><style>pre{{font:16px/{pitch}px monospace;font-variant-ligatures:none}}span{{display:inline-block;width:10px}}</style><pre>'
+    for y, row in enumerate(grid.data):
+        if fmt == "txt":
+            yield row[:, 0].tobytes().decode("ascii") + "\n"
+        elif fmt in {"ans", "ansi"}:
+            yield (
+                "".join(
+                    f"\033[38;2;{r};{g};{b};48;2;{i};{j};{k}m{chr(c)}"
+                    for c, r, g, b, i, j, k in row.tolist()
+                )
+                + "\033[0m\n"
+            )
+        else:
+            parts = []
+            for x, cell in enumerate(row):
+                char = escape(chr(cell[0]))
+                fg, bg = cell[1:4].tobytes().hex(), cell[4:].tobytes().hex()
+                if fmt == "svg":
+                    parts.append(
+                        f'<rect x="{10 * x}" y="{pitch * y:.4f}" width="10" height="{pitch:.4f}" fill="#{bg}"/><text x="{10 * x}" y="{pitch * (y + 0.79):.4f}" textLength="10" lengthAdjust="spacingAndGlyphs" fill="#{fg}">{char}</text>'
+                    )
+                else:
+                    parts.append(f'<span style="color:#{fg};background:#{bg}">{char}</span>')
+            yield "".join(parts) + "\n"
+    if fmt == "svg":
+        yield "</svg>"
+    elif fmt == "html":
+        yield "</pre>"
+
+
+def export(path, grid, settings, pixels="", check=lambda: None):
+    path = Path(path).expanduser()
+    fmt = path.suffix.lower()[1:]
+    if fmt not in FORMATS or (pixels and fmt != "png"):
+        raise ValueError("Choose txt, ansi, png [1080p|4k|8k|WxH], html or svg")
+    w, h = grid.spec.size
+    if fmt in {"html", "svg"} and w * h > 1_000_000:
+        raise ValueError("Browser export limited to 1M cells. Use PNG or fewer columns.")
+    estimate = w * h * {"txt": 2, "svg": 240, "html": 80}.get(fmt, 48)
+    if fmt == "png":
+        pw, ph = canvas_size(grid.spec, pixels)
+        estimate = pw * ph * 4 + 2**20
+    if estimate > shutil.disk_usage(path.parent).free:
+        raise ValueError("Insufficient free space for export")
+    check()
+    output = path.open("xb")
+    try:
+        with output:
+            if fmt == "png":
+                raster(grid, settings, pixels, check).save(output, "PNG")
+            else:
+                for line in lines(grid, fmt):
+                    check()
+                    output.write(line.encode("ascii"))
+            check()
+    except BaseException:
+        path.unlink(missing_ok=True)
+        raise
+    return path

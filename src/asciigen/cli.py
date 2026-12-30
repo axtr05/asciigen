@@ -111,6 +111,19 @@ def main(argv=None):
         "--profile", action="store_true", help="collect synchronized timings (stderr or /stats)"
     )
     p.add_argument("--columns", type=int, help="target character width with aspect-correct height")
+    p.add_argument(
+        "--precision",
+        choices=("rgb", "gray"),
+        help="convert --image with font-aware color matching",
+    )
+    p.add_argument(
+        "--maximum",
+        action="store_true",
+        help="target 3840 precision columns within resource limits",
+    )
+    p.add_argument("--output", type=Path, help="precision output file (.txt .ansi .png .svg .html)")
+    p.add_argument("--pixels", help="PNG canvas 1080p, 4k, 8k or WIDTHxHEIGHT")
+    p.add_argument("--cuda-search", action="store_true", help="opt into CUDA for CLI glyph search")
     p.add_argument("--seed", type=int)
     p.add_argument("--full", action="store_true", help="emit full preset dimensions")
     p.add_argument("--tui", action="store_true", help="open input in the interactive studio")
@@ -122,7 +135,18 @@ def main(argv=None):
             s.timing = True
         if a.generation:
             s.generation = a.generation
-        if a.columns is not None:
+        if (a.output or a.maximum or a.pixels or a.cuda_search) and not a.precision:
+            raise ValueError("Use --image PATH --precision rgb or gray")
+        if a.precision and (
+            not a.image
+            or (a.maximum and a.columns is not None)
+            or (a.pixels and not a.output)
+            or (a.tui and (a.cuda_search or a.output))
+        ):
+            raise ValueError(
+                "Use --image PATH --precision rgb|gray [--maximum | --columns N] [--tui | --output FILE [--pixels SIZE]]"
+            )
+        if a.columns is not None and not a.precision:
             s.canvas_width = a.columns
             s.canvas_height = None
         if a.quality:
@@ -143,11 +167,36 @@ def main(argv=None):
             and not a.text.strip()
         ):
             raise ValueError("Enter a printable single-line prompt")
+        if a.precision:
+            from asciigen.engine.grid_export import export, lines
+            from asciigen.engine.precision import convert, cuda_search, dimensions, nearest
+
+            width = "maximum" if a.maximum else a.columns if a.columns is not None else "auto"
+            bounds = (
+                shutil.get_terminal_size()
+                if not (a.output or a.tui or a.full or a.maximum or a.columns)
+                and sys.stdout.isatty()
+                else None
+            )
+            spec = dimensions(im, s, a.precision, width, bounds)
+            log_status(spec.estimate)
+            if not a.tui:
+                grid = convert(im, s, spec, search=cuda_search if a.cuda_search else nearest)
+                if a.output:
+                    log_status(str(export(a.output, grid, s, a.pixels or "")))
+                else:
+                    sys.stdout.writelines(lines(grid, "ansi"))
+                return 0
         studio = Studio(s)
         if a.tui or prompt is None:
             from asciigen.ui.app import StudioApp
 
-            app = StudioApp(studio, (prompt, im, a.text is not None) if prompt else None)
+            initial = (
+                ("Local image", im, False, "bold", None, False, None, False, "", spec)
+                if a.precision
+                else ((prompt, im, a.text is not None) if prompt else None)
+            )
+            app = StudioApp(studio, initial)
             if a.generation:
                 app.studio.s.generation = a.generation
             if a.quality:

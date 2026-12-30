@@ -40,8 +40,29 @@ def margin_shift(final: str, width: int) -> int:
 
 
 class Artwork(Static):
+    precision = None
     shift = 0
     shades: dict[str, Segment] | None = None
+
+    def render_lines(self, crop):
+        if self.precision is None:
+            return super().render_lines(crop)
+        # Work only on Textual's visible rectangle. No off-screen Rich spans
+        # or scroll-dependent entries in the ordinary full-line cache.
+        data = self.precision.data[crop.y : crop.bottom, crop.x : crop.right]
+        return [
+            Strip(
+                [
+                    Segment(
+                        chr(c),
+                        Style(color=Color.from_rgb(r, g, b), bgcolor=Color.from_rgb(i, j, k)),
+                    )
+                    for c, r, g, b, i, j, k in row.tolist()
+                ],
+                len(row),
+            )
+            for row in data
+        ]
 
     def render_line(self, y: int) -> Strip:
         line = super().render_line(y)
