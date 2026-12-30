@@ -27,6 +27,7 @@ from asciigen.engine.animation import (
     typography,
 )
 from asciigen.engine.evaluate import ANSI, select_render
+from asciigen.engine.precision import dimensions as precision_dimensions
 from asciigen.engine.precision import fitted
 from asciigen.engine.render import font_file
 from asciigen.ui.artwork import Artwork, ink_styles, margin_shift
@@ -146,7 +147,7 @@ class StudioApp(App):
         Binding("n,N", "history_decline", show=False, priority=True),
     ]
 
-    def __init__(self, studio=None, initial=None):
+    def __init__(self, studio=None, initial=None, *, initial_spec=None):
         super().__init__()
         self.studio = studio or Studio()
         try:
@@ -158,6 +159,7 @@ class StudioApp(App):
             self.state = "Invalid saved preferences · using configuration defaults"
         self.reveals = RevealCache()
         self.initial = initial
+        self.initial_spec = initial_spec
         self.original_art = ""
         self.result = None
         self.control = Control()
@@ -216,7 +218,8 @@ class StudioApp(App):
             0.8, self.live_tick, pause=not (self.studio.s.live and self.studio.s.motion)
         )
         if self.initial:
-            self.call_after_refresh(self.start, *self.initial)
+            self.call_after_refresh(self.start, *self.initial, spec=self.initial_spec)
+            self.initial = None
 
     def check_device(self):
         self.device_lines = ("Checking local models and GPU…",)
@@ -611,7 +614,10 @@ class StudioApp(App):
             self.result = result
             self.original_art = result.art
             self.show_art(result.art)
-            self.message(f"  #{result.history_id}   {self.grid}   ·   seed {result.seed}\n")
+            details = f"  #{result.history_id}   {self.grid}"
+            if not spec:
+                details += f"   ·   seed {result.seed}"
+            self.message(details + "\n")
             if result.plan and not result.plan.recognized:
                 self.message("No suitable visual representation identified · typography")
             self.status("Complete")
@@ -834,6 +840,8 @@ class StudioApp(App):
                 )
 
     def live_tick(self):
+        if isinstance(self.screen, Importer):
+            return
         if (
             self.result
             and not self.result.master
@@ -957,6 +965,20 @@ class StudioApp(App):
             return
         if self.busy and cmd not in BUSY_COMMANDS:
             self.message("Generation active · Esc to cancel")
+            return
+        if (
+            self.result
+            and self.result.master
+            and cmd in {"rerender", "columns", "larger", "regenerate"}
+        ):
+            r = self.result
+            width = r.master.spec.width
+            if cmd == "columns":
+                width = int(arg)
+            elif cmd == "larger":
+                width *= 2
+            spec = precision_dimensions(r.image, s, r.master.spec.mode, width)
+            self.start("Local image", r.image, spec=spec)
             return
         if cmd == "exit":
             self.control.stop.set()

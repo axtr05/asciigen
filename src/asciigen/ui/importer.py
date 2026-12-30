@@ -52,7 +52,7 @@ class Importer(ModalScreen):
         options.update("Decoding local image…")
         try:
             self.image = await asyncio.to_thread(read_image, local_path(value))
-        except (ValueError, OSError, RuntimeError) as exc:
+        except Exception as exc:
             field.disabled = False
             field.focus()
             options.update(Text(str(exc) + "\nEnter retry   Esc cancel"))

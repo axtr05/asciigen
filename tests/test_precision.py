@@ -86,6 +86,9 @@ def test_character_color_and_exports(tmp_path, settings):
     assert all(32 <= ord(c) <= 126 for c in grid.text().replace("\n", ""))
     assert not grid.data.flags.writeable
     assert np.all(np.any(grid.data[:, :, 1:4] != grid.data[:, :, 4:], axis=2))
+    # Flat colored surfaces must not acquire opposite-polarity red/blue ink.
+    stroke = grid.data[0, 0, 1:4].astype(int) - grid.data[0, 0, 4:]
+    assert stroke.min() >= 0 or stroke.max() <= 0
     gray = convert(im, settings, dimensions(im, settings, "gray", 48))
     assert np.array_equal(gray.data[:, :, 1::3], gray.data[:, :, 3::3])
     assert np.array_equal(gray.data[:, :, 2::3], gray.data[:, :, 3::3])
@@ -120,6 +123,21 @@ def test_character_color_and_exports(tmp_path, settings):
     with pytest.raises(Cancelled):
         export(tmp_path / "b.png", grid, settings, check=cancel)
     assert not (tmp_path / "b.png").exists()
+
+
+def test_shape_recognition_and_color_polarity(settings):
+    from asciigen.engine.ink import atlas
+    from asciigen.engine.render import font_file
+
+    # Two opposite strokes have essentially identical density, but their shapes differ.
+    masks = atlas("/" + chr(92), font_file(), settings.font_px)
+    im = Image.fromarray(np.hstack(masks)).convert("RGB")
+    grid = convert(im, settings, dimensions(im, settings, "rgb", 2))
+    assert grid.text() == "/" + chr(92)
+    im = Image.new("RGB", (40, 40), (151, 125, 112))
+    grid = convert(im, settings, dimensions(im, settings, "rgb", 10))
+    delta = grid.data[:, :, 1:4].astype(int) - grid.data[:, :, 4:]
+    assert np.all(delta < 0) or np.all(delta > 0)
 
 
 def test_history_restart_and_integrity(tmp_path, settings):
@@ -217,14 +235,24 @@ def test_keyboard_import_and_resize(tmp_path, settings, monkeypatch):
             await until(lambda: result.preview.spec.size == (40, 20))
             assert box.value == "keep this draft"
             assert initial == result.master.data.tobytes()
+            await app.interact("/save png 640x360")
+            await until(lambda: not app.busy)
+            with Image.open(next((tmp_path / "outputs").glob("*.png"))) as png:
+                assert png.size == (640, 360)
             await app.interact("/save max")
             await until(lambda: not app.busy)
             saved = next((tmp_path / "outputs").glob("*.txt"))
             assert saved.read_text() == result.art + "\n"
-            await pilot.press("f3", "enter")
-            await until(lambda: app.result is not result)
+            await app.interact("/columns 260")
+            await until(lambda: not app.busy)
+            assert app.result.master.spec.size == (260, 130)
+            await app.interact("/back")
             assert app.result.master.data.tobytes() == initial
-            await pilot.press("f3", "ctrl+d", "y", "escape")
+            previous = app.result
+            await pilot.press("f3", "down", "enter")
+            await until(lambda: app.result is not previous)
+            assert app.result.master.data.tobytes() == initial
+            await pilot.press("f3", "ctrl+a", "ctrl+d", "y", "escape")
             assert not studio.store.history() and saved.exists()
 
     asyncio.run(run())

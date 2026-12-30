@@ -1,10 +1,12 @@
 """Static exports built exclusively from the printable grid and its two colors."""
 
+import math
 import re
 import shutil
 from html import escape
 from pathlib import Path
 
+import numpy as np
 import psutil
 from PIL import Image
 
@@ -18,7 +20,12 @@ FORMATS = {"txt", "ans", "ansi", "png", "svg", "html"}
 
 def canvas_size(spec, pixels):
     if not pixels:
-        scale = min(10, 7680 / spec.width, 7680 * spec.aspect / spec.height)
+        scale = min(
+            10,
+            7680 / spec.width,
+            7680 * spec.aspect / spec.height,
+            math.sqrt(39_900_000 * spec.aspect / (spec.width * spec.height)),
+        )
         return max(1, round(spec.width * scale)), max(1, round(spec.height * scale / spec.aspect))
     if pixels.lower() in SIZES:
         return SIZES[pixels.lower()]
@@ -40,6 +47,19 @@ def raster(grid, settings, pixels="", check=lambda: None):
     result = Image.new("RGB", (width, height))
     masks = atlas(PRINTABLE, settings.font or font_file(), settings.font_px)
     _, ch, cw = masks.shape
+    # Prefilter the real alpha tiles once when several strokes occupy a pixel.
+    # This bounds the native intermediate even on very small custom canvases.
+    tw, th = min(cw, max(1, math.ceil(3 * rw / w))), min(ch, max(1, math.ceil(3 * rh / h)))
+    if (tw, th) != (cw, ch):
+        masks = np.stack(
+            [
+                np.asarray(Image.fromarray(tile).resize((tw, th), Image.Resampling.LANCZOS))
+                for tile in masks
+            ]
+        )
+        cw, ch = tw, th
+    if w * cw * ch * (math.ceil(h / rh) + 1) > 18_000_000:
+        raise ValueError("Excessive strip memory. Choose a less extreme PNG aspect ratio.")
     # Sample consecutive native glyph strips at continuous output coordinates.
     # Each strip contains complete input rows, including fractional end cells.
     step = max(1, int(1_000_000 / (w * cw * ch) * rh / h))

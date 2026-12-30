@@ -60,7 +60,8 @@ New typography uses the configured local font and printable ASCII. Long words wr
 | `/skip` | Finish current reveal |
 | `/regenerate` | Repeat previous prompt and seed |
 | `/variation` | Request an unused seed for the previous image prompt |
-| `/save` | Export current art, `/save original` for the initial grid or `/save max` for 480 columns |
+| `/image [PATH]` | [Convert a local photograph](#precision-image-conversion) |
+| `/save` | For precision imports see below. Otherwise export current art, `/save original` for the initial grid or `/save max` for 480 columns |
 | `/stats` | Show device and render statistics |
 | `/models` | List ollama models |
 | `/settings` | Show preferences |
@@ -106,7 +107,8 @@ Run `asciigen` for the studio. Choose at most one input or diagnostic. Single-ar
 | --- | --- |
 | `-h`, `--help` | Print available flags and exit |
 | `--demo` | Render a procedural relief sphere locally |
-| `--image PATH` | Convert an image readable by Pillow, up to 32 megapixels |
+| `--image PATH` | Convert a supported local still, up to 32 megapixels |
+| `--precision rgb\|gray` | Opt into [precision image conversion](#precision-image-conversion) with `--image` |
 | `--text "HELLO"` | Force local typography |
 | `--prompt "banana"` | Route a prompt through the generation pipeline |
 | `--doctor` | Print JSON with hardware, font, CUDA and Ollama inventory |
@@ -150,6 +152,46 @@ In an editable checkout use `config.toml` beside `pyproject.toml`. Installed whe
 
 Saved studio preferences override corresponding defaults for fit, live, generation, preset, mode, quality, deep planning, speed, animation, motion, countdown and seed. Change these through studio commands. To preview defaults with a fresh history, point `ASCIIGEN_HOME` at a new empty directory for one session and use `--config config.example.toml`. Restore the previous environment variable to return to the original history.
 
-Windows clipboard requests use Set-Clipboard. `/list ID` also reopens a saved work. Use `/save` for the current static grid, including typography. For image work, `/save max` rerenders the retained source at 480 columns.
+`/list ID` also reopens a saved work. Use `/save` for the current static grid, including typography. For classic image work, `/save max` rerenders the retained source at 480 columns.
 
 For launch paths, terminal zoom, maximum-detail viewing and custom export filenames, see the [README](../README.md#viewing-more-detail-with-f8-f11-and-terminal-zoom).
+
+## Precision image conversion
+
+Use `/image`, `/image ./photo.jpg` or `/image "my photos/city at night.png"`. The path is local to the running process. Absolute paths, a leading tilde, quoted filenames, POSIX backslash-escaped spaces and local file URIs work. Terminals that paste a single file path on drop can use the same field. The importer opens static PNG, JPEG, WebP, BMP, TIFF and GIF with Pillow, applies EXIF orientation and composites transparency over black. Limits are 32 million source pixels and 128 MiB. Animated or multipage files need to be saved to a single frame first.
+
+Use ↑/↓ for Color or Resolution. Use ←/→ to change the selection. RGB Color and Grayscale use the same shape matcher. Both emit printable ASCII with 24-bit foreground and background styling. Use a truecolor terminal and a matching monospace font. Enter accepts the displayed dimensions. Esc leaves the chooser or cancels active conversion between strips.
+
+| Resolution | Master size |
+| --- | --- |
+| Automatic | About 55–100% of the source width in columns, guided by thumbnail gradients, up to 3840 |
+| Maximum | Target 3840 columns with automatic reduction for tall images and available memory |
+| Custom | Type columns and use Backspace to correct them. Larger values are possible within the limits |
+
+Rows follow the source aspect and the measured terminal cell ratio, with configured `cell_ratio` taking precedence and font metrics as fallback. Rounding to whole characters affects very thin images. The cap is 8 million cells and 16384 along either axis. Available RAM can reduce it further. The estimate shows only the packed master at seven bytes per cell. Decoding, conversion, preview, text, cache and exports need additional memory. Increasing width beyond the source does not recover missing details.
+
+F8 fits a fresh view from the cached source or displays the original master. F11 gives the canvas more room. Use arrows and PgUp/PgDn to pan, Esc to return. `/columns 960` requests a new precision master. `/larger` doubles the width. `/rerender` and `/regenerate` reuse the imported source and mode. Classic rendering commands such as `/ascii` and `/ultra` return to the classic pipeline. Precision imports display directly after real conversion progress. Cinematic formation and live effects remain on the classic path.
+
+F3 and `/back` reopen cached work. A private copy of the decoded source and the master share the ordinary local cache budget. Deleting history removes its navigation entry and keeps shared cache files. Eviction can make old entries unavailable. Export important work separately.
+
+| Precision operation | Result |
+| --- | --- |
+| Ctrl+Y or `/copy` | Copy master characters without color. Large grids can exceed terminal clipboard limits |
+| Ctrl+S, `/save`, `/save txt`, `/save original`, `/save max` | Save the full master as plain TXT. The classic 480-column rule applies only to classic work |
+| `/save ansi` or `/save ans` | Save foreground and background RGB control sequences plus ASCII, reset at each line |
+| `/save png` | Rasterize the glyphs with the configured font. Default targets 10 pixels per column, bounded to 7680 per side and 40 MP |
+| `/save png 1080p`, `/save png 4k`, `/save png 8k`, `/save png 2400x3000` | Center on a black canvas at 1920×1080, 3840×2160, 7680×4320 or custom dimensions. Custom sizes allow 40 MP and 16384 per side |
+| `/save html`, `/save svg` | Escaped, individually styled text. Browser fonts vary. Limited to 1 million cells |
+
+Interactive saves create unique files under `outputs/`. Esc cancels at the next export checkpoint. PNG compression may take time. A 3840-column grid on a 3840-pixel canvas has at most one horizontal pixel per glyph. Choose fewer columns or scalable text if you want to inspect individual strokes. The ANSI file retains the full character grid at any size.
+
+### Command line
+
+```bash
+asciigen --offline --image "photo.jpg" --precision rgb --tui
+asciigen --offline --image "photo.jpg" --precision gray --columns 240 --output fine.svg
+asciigen --offline --image "photo.jpg" --precision rgb --columns 480 --output photo.png --pixels 8k
+asciigen --offline --image "photo.jpg" --precision rgb --maximum --cuda-search --output large.ansi
+```
+
+Use `--precision rgb` or `--precision gray` with `--image PATH`. Choose either `--maximum` or `--columns N` to override Automatic. `--tui` opens the studio and records history. `--full` starts on the full grid. Without the TUI, `--output FILE` creates a new file by extension (txt, ans, ansi, png, svg, html). Existing files are refused. Only PNG accepts `--pixels 1080p|4k|8k|WIDTHxHEIGHT`. With no output file, direct conversion writes ANSI to stdout, fitted to an interactive terminal unless a width, Maximum or `--full` is requested. Direct conversion bypasses studio history. Use `--cuda-search` only with direct conversion and an installed CUDA-enabled PyTorch. Omit it for CPU. No model provisioning is needed.

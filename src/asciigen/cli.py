@@ -191,12 +191,10 @@ def main(argv=None):
         if a.tui or prompt is None:
             from asciigen.ui.app import StudioApp
 
-            initial = (
-                ("Local image", im, False, "bold", None, False, None, False, "", spec)
-                if a.precision
-                else ((prompt, im, a.text is not None) if prompt else None)
-            )
-            app = StudioApp(studio, initial)
+            initial = (prompt, im, a.text is not None) if prompt else None
+            if a.precision:
+                initial = ("Local image", im, False)
+            app = StudioApp(studio, initial, initial_spec=spec if a.precision else None)
             if a.generation:
                 app.studio.s.generation = a.generation
             if a.quality:

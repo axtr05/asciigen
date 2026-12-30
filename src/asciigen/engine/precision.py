@@ -59,10 +59,10 @@ def dimensions(image, settings, mode, resolution="auto", bounds=None):
     if bounds:
         width = max(1, min(limit, bounds[0], int((bounds[1] + 0.499) / slope)))
     elif resolution == "auto":
-        thumb = np.asarray(image.convert("L").resize((96, 96)), dtype="f")
+        thumb = np.asarray(image.resize((96, 96), reducing_gap=2).convert("L"), dtype="f")
         detail = sum(np.abs(np.diff(thumb, axis=i)).mean() for i in range(2))
         # Complex contours benefit from nearly one column per source pixel.
-        width = min(limit, max(1, round(image.width * min(1, 0.55 + float(detail) / 80))))
+        width = min(limit, 3840, max(1, round(image.width * min(1, 0.55 + float(detail) / 80))))
     elif resolution == "maximum":
         width = min(limit, 3840)
     else:
@@ -158,8 +158,9 @@ def match(patches, bank, search):
     # Least squares per channel. Constrain faint strokes for legibility,
     # then solve the intercept using physical (pre-resampling) ink coverage.
     delta = np.einsum("np,npc->nc", regression[idx], patches - mean[:, None, :])
-    faint = np.max(np.abs(delta), axis=1) < 48
-    delta[faint] = np.where(mean[faint] < 128, 48, -48)
+    # A single stroke polarity avoids false hues where channels straddle mid-gray.
+    faint = np.max(np.abs(delta), axis=1) < 40
+    delta[faint] = np.where(tone[faint, None] < 0.5, 40, -40)
     alpha = coverage[idx, None]
     fg = np.clip(mean + (1 - alpha) * delta, 0, 255)
     bg = np.clip((mean - alpha * fg) / (1 - alpha), 0, 255)

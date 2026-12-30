@@ -160,7 +160,7 @@ class Studio:
     def precision(self, image, spec, control, log, bounds=None):
         control.check()
         ik = key("import", image.size, hashlib.sha256(image.tobytes()).hexdigest())
-        ak = key("precision-v1", ik, spec.model_dump(), self.s.font or font_file(), self.s.font_px)
+        ak = key("precision-v2", ik, spec.model_dump(), self.s.font or font_file(), self.s.font_px)
         grid = Grid.unpack(spec, self.store.get(ak))
         hit = grid is not None
         if not hit:

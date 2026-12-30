@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.7.0.dev0 · Local development
+
+- Added keyboard-driven `/image` and opt-in `--precision rgb|gray` conversion with CPU matching and optional CLI CUDA search.
+- Added independent color masters, fitted previews and TXT, ANSI, glyph PNG, SVG and HTML exports.
+- Preserved the classic renderer and incorporated the public Windows font, locking and clipboard fallbacks.
+
 ## v0.6.2
 
 - Added keyboard selection and confirmed deletion in F3 History, plus `/history clear`. History deletion keeps shared cache assets, exports, settings and installed models.
