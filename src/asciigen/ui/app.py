@@ -286,6 +286,12 @@ class StudioApp(App):
                 else self.history_notice,
                 "#c8b5ed",
             )
+            if pending:
+                ids = ", ".join(f"#{i}" for i in self.history_pending[:4])
+                suffix = " …" if pending > 4 else ""
+                label.append(f"   {ids}{suffix}", "bold #f2d1b0")
+            elif self.history_marks:
+                label.append(f"   {len(self.history_marks)} marked", "bold #aadebc")
         elif self.panel and not self.busy:
             label = Text()
         if self.grid and not self.panel and (not self.busy or self.revealing):
@@ -444,11 +450,19 @@ class StudioApp(App):
 
     def history_prompt(self, row):
         idx, prompt, seed, _, _ = row
-        mark = "*" if idx in self.history_marks else " "
-        return Text(f"{mark} {idx:4}    {plain_label(prompt)}    ·    {seed}")
+        marked = idx in self.history_marks
+        line = Text("[*]" if marked else "[ ]")
+        line.stylize("bold #aadebc" if marked else "#958ea7")
+        line.append(f" {idx:4}    {plain_label(prompt)}    ·    {seed}")
+        return line
 
     def load_history(self, index=0):
         self.history_rows = self.studio.store.history(limit=-1)
+        self.history_marks.intersection_update(row[0] for row in self.history_rows)
+        self.populate_history(index)
+        self.history_notice = "" if self.history_rows else "No saved history"
+
+    def populate_history(self, index):
         view = self.query_one("#history", OptionList)
         view.clear_options()
         if self.history_rows:
@@ -456,7 +470,6 @@ class StudioApp(App):
                 Option(self.history_prompt(row), id=str(row[0])) for row in self.history_rows
             )
             view.highlighted = min(index, len(self.history_rows) - 1)
-        self.history_notice = "" if self.history_rows else "No saved history"
 
     def action_history_mark(self):
         view = self.query_one("#history", OptionList)
@@ -465,12 +478,15 @@ class StudioApp(App):
         row = self.history_rows[view.highlighted]
         self.history_marks.symmetric_difference_update({row[0]})
         view.replace_option_prompt_at_index(view.highlighted, self.history_prompt(row))
+        self.history_notice = ""
+        self.chrome()
 
     def action_history_mark_all(self):
         view = self.query_one("#history", OptionList)
         self.history_marks.update(row[0] for row in self.history_rows)
-        for index, row in enumerate(self.history_rows):
-            view.replace_option_prompt_at_index(index, self.history_prompt(row))
+        self.populate_history(view.highlighted or 0)
+        self.history_notice = ""
+        self.chrome()
 
     def action_history_delete(self):
         view = self.query_one("#history", OptionList)

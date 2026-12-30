@@ -387,3 +387,54 @@ def test_delete_history_upgrades_existing_ids_and_preserves_shared_records(tmp_p
     assert db.delete_history([9]) == 1
     assert db.recall(1)[0][4] == "art" and db.get("art") == "shared"
     assert db.record("new", 1, "image", "art") == 10
+
+
+def test_history_visible_marks_after_resize_and_restart(studio, tmp_path):
+    from asciigen.agent.planner import fallback
+    from asciigen.engine.animation import Control
+    from asciigen.engine.precision import dimensions
+
+    async def run():
+        image = demo()
+        legacy = studio.run("banana", image=image, retained=fallback("banana"))
+        entries = []
+        for mode in ("rgb", "gray"):
+            entry = studio.precision(
+                image, dimensions(image, studio.s, mode, 120), Control(), lambda _: None
+            )
+            studio.remember(entry)
+            entries.append(entry.history_id)
+        app = StudioApp(studio)
+        async with app.run_test(size=(80, 24)) as pilot:
+            app.trail = [legacy.history_id, *entries]
+            app.reopen(legacy)
+            await pilot.press("f3", "space", "down", "down", "space")
+            assert app.history_marks == {legacy.history_id, entries[-1]}
+            await pilot.resize_terminal(100, 30)
+            await pilot.pause(0.3)
+            rendered = "\n".join(screen(app))
+            assert rendered.count("[*]") == 2 and "2 marked" in rendered
+            assert "[ ]" in rendered
+            await pilot.press("ctrl+d")
+            summary = "\n".join(screen(app))
+            assert f"#{legacy.history_id}, #{entries[-1]}" in summary
+            await pilot.press("n", "ctrl+d", "escape")
+            assert len(studio.store.history()) == 3
+            assert "\n".join(screen(app)).count("[*]") == 2
+            await pilot.press("ctrl+d", "y")
+            assert [row[0] for row in studio.store.history()] == entries[:1]
+            assert app.trail == entries[:1]
+            await pilot.press("escape")
+            await app.interact("/back")
+            assert app.result.history_id == entries[0]
+            await pilot.press("f3", "ctrl+a")
+            assert "\n".join(screen(app)).count("[*]") == 1
+            await pilot.press("space")
+            assert "[*]" not in "\n".join(screen(app))
+        reopened = Studio(studio.s, store.Store(tmp_path))
+        assert reopened.restore(entries[0]).master.spec.mode == "rgb"
+        for idx in [entries[1], legacy.history_id]:
+            with pytest.raises(ValueError, match="Unknown history ID"):
+                reopened.restore(idx)
+
+    asyncio.run(run())
