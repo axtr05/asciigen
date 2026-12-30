@@ -275,6 +275,7 @@ def test_screen_shading_preserves_characters_and_static_copy(studio, monkeypatch
             await app.command("animate", "")
             app.live_tick()
             monkeypatch.delenv("WAYLAND_DISPLAY", raising=False)
+            monkeypatch.setattr(local, "WINDOWS", False)
             send = Mock()
             monkeypatch.setattr(app, "copy_to_clipboard", send)
             await app.action_copy()
