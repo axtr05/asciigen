@@ -11,22 +11,24 @@ import psutil
 from PIL import Image
 
 from asciigen.engine.ink import atlas
+from asciigen.engine.precision import grid_font
 from asciigen.engine.quality import PRINTABLE
-from asciigen.engine.render import font_file
 
 SIZES = {"1080p": (1920, 1080), "4k": (3840, 2160), "8k": (7680, 4320)}
 FORMATS = {"txt", "ans", "ansi", "png", "svg", "html"}
 
 
+def pixel_ratio(spec):
+    # Old masters only have a cell aspect. New imports preserve the exact
+    # source shape independently of grid rounding and the current terminal.
+    return spec.source_aspect or spec.width * spec.aspect / spec.height
+
+
 def canvas_size(spec, pixels):
     if not pixels:
-        scale = min(
-            10,
-            7680 / spec.width,
-            7680 * spec.aspect / spec.height,
-            math.sqrt(39_900_000 * spec.aspect / (spec.width * spec.height)),
-        )
-        return max(1, round(spec.width * scale)), max(1, round(spec.height * scale / spec.aspect))
+        ratio = pixel_ratio(spec)
+        width = min(10 * spec.width, 7680, 7680 * ratio, math.sqrt(39_900_000 * ratio))
+        return max(1, round(width)), max(1, round(width / ratio))
     if pixels.lower() in SIZES:
         return SIZES[pixels.lower()]
     if re.fullmatch(r"[1-9][0-9]{0,4}[xX][1-9][0-9]{0,4}", pixels):
@@ -42,10 +44,10 @@ def raster(grid, settings, pixels="", check=lambda: None):
     width, height = canvas_size(spec, pixels)
     if width * height * 8 + 128 * 2**20 > psutil.virtual_memory().available // 2:
         raise ValueError("Insufficient RAM for PNG. Choose a smaller canvas.")
-    scale = min(width / w, height * spec.aspect / h)
-    rw, rh = max(1, round(w * scale)), max(1, round(h * scale / spec.aspect))
+    ratio = pixel_ratio(spec)
+    rw, rh = max(1, round(min(width, height * ratio))), max(1, round(min(height, width / ratio)))
     result = Image.new("RGB", (width, height))
-    masks = atlas(PRINTABLE, settings.font or font_file(), settings.font_px)
+    masks = atlas(PRINTABLE, grid_font(settings, spec.style), settings.font_px)
     _, ch, cw = masks.shape
     # Prefilter the real alpha tiles once when several strokes occupy a pixel.
     # This bounds the native intermediate even on very small custom canvases.
@@ -96,17 +98,20 @@ def raster(grid, settings, pixels="", check=lambda: None):
 
 def lines(grid, fmt):
     w, h = grid.spec.size
-    pitch = 10 / grid.spec.aspect
+    bold = grid.spec.style == "ascii"
+    weight = "bold" if bold else "normal"
+    pitch = 10 * w / (h * pixel_ratio(grid.spec))
     if fmt == "svg":
-        yield f'<svg xmlns="http://www.w3.org/2000/svg" width="{10 * w}" height="{pitch * h:g}" font-family="monospace" font-size="{pitch * 0.8:g}">'
+        yield f'<svg xmlns="http://www.w3.org/2000/svg" width="{10 * w}" height="{pitch * h:g}" font-family="monospace" font-weight="{weight}" font-size="{pitch * 0.8:g}">'
     elif fmt == "html":
-        yield f'<!doctype html><meta charset="utf-8"><title>ASCII//GEN</title><style>pre{{font:16px/{pitch}px monospace;font-variant-ligatures:none}}span{{display:inline-block;width:10px}}</style><pre>'
+        yield f'<!doctype html><meta charset="utf-8"><title>ASCII//GEN</title><style>pre{{font:{weight} 16px/{pitch}px monospace;font-variant-ligatures:none}}span{{display:inline-block;width:10px}}</style><pre>'
     for y, row in enumerate(grid.data):
         if fmt == "txt":
             yield row[:, 0].tobytes().decode("ascii") + "\n"
         elif fmt in {"ans", "ansi"}:
             yield (
-                "".join(
+                ("\033[1m" if bold else "")
+                + "".join(
                     f"\033[38;2;{r};{g};{b};48;2;{i};{j};{k}m{chr(c)}"
                     for c, r, g, b, i, j, k in row.tolist()
                 )

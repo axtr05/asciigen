@@ -25,6 +25,7 @@ class Importer(ModalScreen):
         self.image = None
         self.field = 0
         self.mode = 0
+        self.photo = False
         self.resolution = 0
         self.columns = ""
         self.spec = None
@@ -67,12 +68,25 @@ class Importer(ModalScreen):
             self.resolution
         ]
         for i, (label, value) in enumerate(
-            (("Color", ("RGB Color", "Grayscale")[self.mode]), ("Resolution", selection))
+            (
+                ("Color", ("RGB Color", "Grayscale")[self.mode]),
+                ("Style", "Photographic" if self.photo else "ASCII"),
+                ("Resolution", selection),
+            )
         ):
             screen.append(
                 f"{'❯' if i == self.field else ' '} {label:<14} ‹ {value} ›\n",
                 "bold #cbb4f4" if i == self.field else "#c8c5d0",
             )
+        screen.append(
+            "\n"
+            + (
+                "Ink and background colors preserve photographic tones."
+                if self.photo
+                else "Colored strokes form the image on a uniform black canvas."
+            ),
+            "#aba7bc",
+        )
         self.spec = None
         if self.resolution == 2 and not self.columns:
             info = "Enter a column count"
@@ -83,6 +97,7 @@ class Importer(ModalScreen):
                     self.settings,
                     ("rgb", "gray")[self.mode],
                     ("auto", "maximum", self.columns)[self.resolution],
+                    style="photographic" if self.photo else "ascii",
                 )
                 info = self.spec.estimate
                 if self.spec.width * self.spec.height > 1_000_000:
@@ -107,13 +122,15 @@ class Importer(ModalScreen):
             self.dismiss((self.image, self.spec))
             return
         if key in {"up", "down"}:
-            self.field = 1 - self.field
+            self.field = (self.field + (1 if key == "down" else -1)) % 3
         elif key in {"left", "right"}:
-            if self.field:
+            if self.field == 1:
+                self.photo = not self.photo
+            elif self.field == 2:
                 self.resolution = (self.resolution + (1 if key == "right" else -1)) % 3
             else:
                 self.mode = 1 - self.mode
-        elif self.field and self.resolution == 2:
+        elif self.field == 2 and self.resolution == 2:
             if key == "backspace":
                 self.columns = self.columns[:-1]
             elif len(key) == 1 and key in "0123456789" and len(self.columns) < 5:

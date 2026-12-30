@@ -977,7 +977,9 @@ class StudioApp(App):
                 width = int(arg)
             elif cmd == "larger":
                 width *= 2
-            spec = precision_dimensions(r.image, s, r.master.spec.mode, width)
+            spec = precision_dimensions(
+                r.image, s, r.master.spec.mode, width, style=r.master.spec.style
+            )
             self.start("Local image", r.image, spec=spec)
             return
         if cmd == "exit":

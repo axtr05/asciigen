@@ -80,7 +80,7 @@ def test_grid_geometry_and_cancellation(settings):
 def test_character_color_and_exports(tmp_path, settings):
     im = Image.new("RGB", (96, 64), "#f05012")
     im.paste("#30d0ef", (0, 0, 48, 64))
-    spec = dimensions(im, settings, "rgb", 48)
+    spec = dimensions(im, settings, "rgb", 48, style="photographic")
     grid = convert(im, settings, spec)
     assert grid.data.shape == (16, 48, 7)
     assert all(32 <= ord(c) <= 126 for c in grid.text().replace("\n", ""))
@@ -135,7 +135,7 @@ def test_shape_recognition_and_color_polarity(settings):
     grid = convert(im, settings, dimensions(im, settings, "rgb", 2))
     assert grid.text() == "/" + chr(92)
     im = Image.new("RGB", (40, 40), (151, 125, 112))
-    grid = convert(im, settings, dimensions(im, settings, "rgb", 10))
+    grid = convert(im, settings, dimensions(im, settings, "rgb", 10, style="photographic"))
     delta = grid.data[:, :, 1:4].astype(int) - grid.data[:, :, 4:]
     assert np.all(delta < 0) or np.all(delta > 0)
 
@@ -212,7 +212,7 @@ def test_keyboard_import_and_resize(tmp_path, settings, monkeypatch):
             box.value = f'/image "{image}"'
             await pilot.press("enter")
             await until(lambda: app.screen.spec is not None)
-            await pilot.press("right", "down", "left", "1", "8", "0", "enter")
+            await pilot.press("right", "down", "down", "left", "1", "8", "0", "enter")
             await until(lambda: not app.busy and app.result is not None)
             result = app.result
             assert result.master.spec.mode == "gray"
@@ -256,3 +256,51 @@ def test_keyboard_import_and_resize(tmp_path, settings, monkeypatch):
             assert not studio.store.history() and saved.exists()
 
     asyncio.run(run())
+
+
+@pytest.mark.parametrize("mode", ["rgb", "gray"])
+def test_strokes_versus_photo_and_09a_restore(tmp_path, settings, mode):
+    from asciigen.engine.precision import Spec
+    from asciigen.engine.grid_export import lines
+
+    im = demo()
+    studio = Studio(settings, store.Store(tmp_path))
+    spec = dimensions(im, settings, mode, 80)
+    assert spec.style == "ascii"
+    photo = spec.model_copy(update={"style": "photographic"})
+    ink = studio.precision(im, spec, Control(), lambda _: None)
+    old = studio.precision(im, photo, Control(), lambda _: None)
+    assert ink.art_key != old.art_key
+    assert ink.image_key == old.image_key
+    assert not ink.master.data[:, :, 4:].any()
+    assert np.unique(ink.master.data[:, :, 0]).size > 20
+    assert np.ptp(ink.master.data[:, :, 1]) > 100
+    assert old.master.data[:, :, 4:].any()
+    for grid in (ink.master, old.master):
+        empty = grid.data.copy()
+        empty[:, :, 0] = 32
+        blank = raster(Grid(grid.spec, empty), settings)
+        assert (blank.getbbox() is None) == (grid is ink.master)
+        assert re.sub(r"\x1b\[[0-9;]+m", "", "".join(lines(grid, "ansi"))) == grid.text() + "\n"
+    # Simulate a pre-style history entry with no new metadata.
+    classic = photo.model_dump(exclude={"style", "source_aspect"})
+    assert Spec.model_validate(classic).style == "photographic"
+    idx = studio.store.record(
+        "legacy import",
+        0,
+        old.image_key,
+        old.art_key,
+        {"precision": classic, "settings": settings.model_dump()},
+    )
+    restored = studio.restore(idx)
+    assert restored.master.spec.style == "photographic"
+    assert restored.master.data.tobytes() == old.master.data.tobytes()
+
+
+def test_exact_square_raster_despite_row_rounding(settings):
+    im = demo()
+    spec = dimensions(im, settings, "rgb", 31)
+    assert spec.size == (31, 16)
+    assert canvas_size(spec, "") == (310, 310)
+    grid = convert(im, settings, spec)
+    assert raster(grid, settings).size == (310, 310)

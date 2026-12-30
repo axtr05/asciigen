@@ -121,6 +121,11 @@ def main(argv=None):
         action="store_true",
         help="target 3840 precision columns within resource limits",
     )
+    p.add_argument(
+        "--style",
+        choices=("ascii", "photographic"),
+        help="precision stroke-only ASCII (default) or two-color photographic cells",
+    )
     p.add_argument("--output", type=Path, help="precision output file (.txt .ansi .png .svg .html)")
     p.add_argument("--pixels", help="PNG canvas 1080p, 4k, 8k or WIDTHxHEIGHT")
     p.add_argument("--cuda-search", action="store_true", help="opt into CUDA for CLI glyph search")
@@ -135,7 +140,7 @@ def main(argv=None):
             s.timing = True
         if a.generation:
             s.generation = a.generation
-        if (a.output or a.maximum or a.pixels or a.cuda_search) and not a.precision:
+        if (a.output or a.maximum or a.pixels or a.cuda_search or a.style) and not a.precision:
             raise ValueError("Use --image PATH --precision rgb or gray")
         if a.precision and (
             not a.image
@@ -178,7 +183,7 @@ def main(argv=None):
                 and sys.stdout.isatty()
                 else None
             )
-            spec = dimensions(im, s, a.precision, width, bounds)
+            spec = dimensions(im, s, a.precision, width, bounds, style=a.style or "ascii")
             log_status(spec.estimate)
             if not a.tui:
                 grid = convert(im, s, spec, search=cuda_search if a.cuda_search else nearest)

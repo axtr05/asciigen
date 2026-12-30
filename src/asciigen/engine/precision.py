@@ -3,6 +3,7 @@
 from dataclasses import dataclass
 from functools import lru_cache
 from math import sqrt
+from pathlib import Path
 from typing import Literal
 
 import numpy as np
@@ -22,6 +23,9 @@ LUMA = np.array([0.2126, 0.7152, 0.0722], dtype="f")
 class Spec(BaseModel):
     model_config = ConfigDict(frozen=True)
     mode: Literal["rgb", "gray"]
+    # Absence in a saved 09A context always means the original two-color solver.
+    style: Literal["ascii", "photographic"] = "photographic"
+    source_aspect: float | None = Field(None, gt=0)
     width: int = Field(ge=1, le=MAX_AXIS)
     height: int = Field(ge=1, le=MAX_AXIS)
     aspect: float = Field(gt=0, le=2)
@@ -41,7 +45,7 @@ class Spec(BaseModel):
         return f"{self.width}×{self.height} cells · {self.width * self.height * 7 / 2**20:.2f} MiB master"
 
 
-def dimensions(image, settings, mode, resolution="auto", bounds=None):
+def dimensions(image, settings, mode, resolution="auto", bounds=None, *, style="ascii"):
     aspect = ratio(settings)
     slope = image.height * aspect / image.width
     # Reserve work space for source encoding, the strip matcher and cache writes.
@@ -57,7 +61,7 @@ def dimensions(image, settings, mode, resolution="auto", bounds=None):
     if not limit:
         raise ValueError("Image too tall for available grid")
     if bounds:
-        width = max(1, min(limit, bounds[0], int((bounds[1] + 0.499) / slope)))
+        width = max(1, min(limit, bounds[0], round(bounds[1] / slope)))
     elif resolution == "auto":
         thumb = np.asarray(image.resize((96, 96), reducing_gap=2).convert("L"), dtype="f")
         detail = sum(np.abs(np.diff(thumb, axis=i)).mean() for i in range(2))
@@ -69,7 +73,17 @@ def dimensions(image, settings, mode, resolution="auto", bounds=None):
         width = int(resolution)
         if not 1 <= width <= limit:
             raise ValueError(f"Choose 1–{limit} columns for this image and available RAM")
-    return Spec(mode=mode, width=width, height=max(1, round(width * slope)), aspect=aspect)
+    height = max(1, round(width * slope))
+    if bounds:
+        height = min(height, max(1, bounds[1]))
+    return Spec(
+        mode=mode,
+        style=style,
+        width=width,
+        height=height,
+        aspect=aspect,
+        source_aspect=image.width / image.height,
+    )
 
 
 @dataclass(frozen=True)
@@ -92,6 +106,25 @@ class Grid:
         return cls(spec, data)
 
 
+def grid_font(settings, style):
+    path = settings.font or font_file()
+    if style == "ascii":
+        if path == "consola.ttf":
+            return "consolab.ttf"
+        font = Path(path)
+        stem = font.stem.removesuffix("-Regular")
+        bold = font.with_name(stem + "-Bold" + font.suffix)
+        if bold.is_file():
+            return str(bold)
+    return path
+
+
+def multiscale(values):
+    fine = features(values)
+    coarse = fine[:, : SH * SW].reshape(-1, 4, 2, 2, 2).mean((2, 4)).reshape(-1, 8)
+    return np.column_stack((fine, 1.4 * coarse))
+
+
 def features(x):
     centered = x - x.mean(axis=1, keepdims=True)
     patch = centered.reshape(-1, SH, SW)
@@ -101,7 +134,7 @@ def features(x):
 
 
 @lru_cache(maxsize=8)
-def dictionary(path, size):
+def dictionary(path, size, strokes=False):
     masks = atlas(PRINTABLE[1:], path, size)
     coverage = masks.mean((1, 2), dtype="f") / 255
     patch = (
@@ -115,28 +148,32 @@ def dictionary(path, size):
         .astype("f")
         / 255
     )
-    vectors = features(patch)
+    vectors = multiscale(patch) if strokes else features(patch)
     vectors /= np.maximum(np.linalg.norm(vectors, axis=1, keepdims=True), 1e-6)
     centered = patch - patch.mean(1, keepdims=True)
     regression = centered / np.maximum((centered**2).sum(1, keepdims=True), 1e-6)
     return vectors, coverage, regression
 
 
-def nearest(samples, vectors):
+def nearest(samples, vectors, *, signed=False):
     # Absolute projection permits both dark and light strokes. The final two
     # components encode a small tone penalty, independent of stroke polarity.
     scores = np.einsum("ij,kj->ik", samples[:, :-2], vectors[:, :-2])
-    np.abs(scores, out=scores)
+    if not signed:
+        np.abs(scores, out=scores)
     scores += np.einsum("ij,kj->ik", samples[:, -2:], vectors[:, -2:])
     return scores.argmax(1)
 
 
-def cuda_search(samples, vectors):
+def cuda_search(samples, vectors, *, signed=False):
     try:
         import torch
 
         a, b = [torch.from_numpy(x).cuda() for x in (samples, vectors)]
-        scores = (a[:, :-2] @ b[:, :-2].T).abs() + a[:, -2:] @ b[:, -2:].T
+        scores = a[:, :-2] @ b[:, :-2].T
+        if not signed:
+            scores.abs_()
+        scores += a[:, -2:] @ b[:, -2:].T
         return scores.argmax(1).cpu().numpy()
     except (ImportError, RuntimeError, AssertionError, OSError) as exc:
         raise RuntimeError(
@@ -167,10 +204,45 @@ def match(patches, bank, search):
     return np.column_stack((idx + 33, fg.round(), bg.round())).astype("uint8")
 
 
+def ink_match(patches, bank, search):
+    """Reconstruct with strokes alone on black, normalized to the font's white point."""
+    vectors, coverage, _ = bank
+    density = coverage / max(1e-6, coverage.max())
+    rgb = patches.mean(1) / 255
+    luma = np.einsum("npc,c->np", patches, LUMA) / 255
+    # Lift midtones within the reachable ink range. Keep saturated colors
+    # from clipping by budgeting coverage against the strongest channel.
+    peak = rgb.max(1)
+    target = peak**0.76
+    tone = luma.mean(1)
+    desired = target + 0.07 * (1 - target) * tone
+    # Signed, normalized correlation places ink on the light side of an edge.
+    # The quadratic coverage cost also discourages sparse bright highlights.
+    structure = multiscale(luma)
+    magnitude = np.linalg.norm(structure, axis=1)
+    structure /= np.maximum(1, magnitude[:, None])
+    weight = 5 + 4 * target
+    idx = search(
+        np.column_stack((structure, 2 * weight * desired, weight)),
+        np.column_stack((vectors, density, -(density**2))),
+        signed=True,
+    )
+    ink = density[idx]
+    # Divide the requested channel averages by measured ink. Constrain gain
+    # uniformly across channels so that saturated strokes keep their hue.
+    value = np.minimum(1, target / np.maximum(ink, 1e-6))
+    fg = rgb * (255 * value / np.maximum(peak, 1e-6))[:, None]
+    cells = np.zeros((len(idx), 7), dtype=np.uint8)
+    cells[:, 0] = idx + 33
+    cells[:, 1:4] = np.rint(fg)
+    return cells
+
+
 def convert(image, settings, spec, check=lambda: None, progress=lambda _: None, search=nearest):
     check()
     width, height = spec.size
-    bank = dictionary(settings.font or font_file(), settings.font_px)
+    bank = dictionary(grid_font(settings, spec.style), settings.font_px, spec.style == "ascii")
+    matcher = ink_match if spec.style == "ascii" else match
     data = np.empty((height, width, 7), dtype=np.uint8)
     step = max(1, 8192 // width)
     last = -1
@@ -187,7 +259,7 @@ def convert(image, settings, spec, check=lambda: None, progress=lambda _: None, 
         )
         if spec.mode == "gray":
             patches[:] = np.einsum("npc,c->np", patches, LUMA)[:, :, None]
-        data[y:end] = match(patches, bank, search).reshape(-1, width, 7)
+        data[y:end] = matcher(patches, bank, search).reshape(-1, width, 7)
         percent = end * 100 // height
         if percent != last:
             progress(f"Matching glyphs · {percent}%")
@@ -200,9 +272,7 @@ def convert(image, settings, spec, check=lambda: None, progress=lambda _: None, 
 def fitted(image, settings, master, bounds, check):
     if not bounds:
         return None
-    spec = dimensions(
-        image, settings, master.spec.mode, bounds=(min(bounds[0], master.spec.width), bounds[1])
-    )
+    spec = dimensions(image, settings, master.spec.mode, bounds=bounds, style=master.spec.style)
     if spec.size == master.spec.size:
         return None
     return convert(image, settings, spec, check)

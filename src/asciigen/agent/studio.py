@@ -15,7 +15,7 @@ from asciigen.config import ROOT, Settings
 from asciigen.engine.animation import Cancelled, Control, typography
 from asciigen.engine.evaluate import ANSI, evaluate, select_render
 from asciigen.engine.imagegen import PipelineSlot, device_lease, generate, snapshot
-from asciigen.engine.precision import Grid, Spec, convert, fitted
+from asciigen.engine.precision import Grid, Spec, convert, fitted, grid_font
 from asciigen.engine.render import compact_grid, dimensions, font_file, snapshot_geometry
 from asciigen.engine.store import Store, key
 
@@ -160,7 +160,9 @@ class Studio:
     def precision(self, image, spec, control, log, bounds=None):
         control.check()
         ik = key("import", image.size, hashlib.sha256(image.tobytes()).hexdigest())
-        ak = key("precision-v2", ik, spec.model_dump(), self.s.font or font_file(), self.s.font_px)
+        ak = key(
+            "precision-v3", ik, spec.model_dump(), grid_font(self.s, spec.style), self.s.font_px
+        )
         grid = Grid.unpack(spec, self.store.get(ak))
         hit = grid is not None
         if not hit:
@@ -174,7 +176,7 @@ class Studio:
             self.store.put(ak, grid.data.tobytes())
         control.check()
         return Result(
-            f"Image · {spec.mode.upper()} · {spec.width}×{spec.height}",
+            f"Image · {spec.mode.upper()} · {spec.style.title()} · {spec.width}×{spec.height}",
             0,
             grid.text(),
             image,
