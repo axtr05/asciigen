@@ -1,4 +1,4 @@
-"""Monochrome screen styling from the glyphs alone, independent of image pixels."""
+"""Classic shading and clipped, character-only precision rows."""
 
 from functools import lru_cache
 
@@ -39,6 +39,61 @@ def margin_shift(final: str, width: int) -> int:
     return int((right - left) / 2)
 
 
+@lru_cache(maxsize=512)
+def terminal_row(packed: bytes, bold: bool):
+    return encode_row(packed, bold)
+
+
+def encode_row(packed, bold):
+    """Encode only trusted, validated ASCII cells. Reset once per row."""
+    from struct import iter_unpack
+
+    chunks = ["\x1b[1m"] if bold else []
+    previous_fg = previous_bg = None
+    for code, r, g, b, i, j, k in iter_unpack("7B", packed):
+        fg = (r, g, b)
+        bg = (i, j, k)
+        if fg != previous_fg:
+            chunks.append(f"\x1b[38;2;{r};{g};{b}m")
+            previous_fg = fg
+        if bg != previous_bg:
+            chunks.append(f"\x1b[48;2;{i};{j};{k}m")
+            previous_bg = bg
+        chunks.append(chr(code))
+    chunks.append("\x1b[0m")
+    return "".join(chunks)
+
+
+class TrueColorRow(Strip):
+    """A one-cell-per-character strip with a compact terminal representation."""
+
+    def __init__(self, packed: bytes, bold: bool):
+        self.packed = packed
+        self.bold = bold
+        super().__init__([Segment(packed[::7].decode("ascii"))], len(packed) // 7)
+
+    def render(self, console):
+        # Bound retained input and output even with exceptionally wide terminals.
+        encode = terminal_row if self.cell_length <= 1024 else encode_row
+        return encode(self.packed, self.bold)
+
+    def crop(self, start, end=None):
+        start = max(0, start)
+        end = self.cell_length if end is None else min(end, self.cell_length)
+        if start == 0 and end == self.cell_length:
+            return self
+        return TrueColorRow(self.packed[7 * start : 7 * max(start, end)], self.bold)
+
+    def divide(self, cuts):
+        strips = []
+        start = 0
+        for end in cuts:
+            if end <= self.cell_length:
+                strips.append(self.crop(start, end))
+                start = end
+        return strips
+
+
 class Artwork(Static):
     precision = None
     shift = 0
@@ -47,15 +102,21 @@ class Artwork(Static):
     def render_lines(self, crop):
         if self.precision is None:
             return super().render_lines(crop)
-        # Work only on Textual's visible rectangle. No off-screen Rich spans
-        # or scroll-dependent entries in the ordinary full-line cache.
         data = self.precision.data[crop.y : crop.bottom, crop.x : crop.right]
+        bold = self.precision.spec.style == "ascii"
+        if not self.app.is_headless and self.app.console.color_system == "truecolor":
+            return [TrueColorRow(row.tobytes(), bold) for row in data]
+        # Preserve styled segments for screenshots and Rich's color downsampling.
         return [
             Strip(
                 [
                     Segment(
                         chr(c),
-                        Style(color=Color.from_rgb(r, g, b), bgcolor=Color.from_rgb(i, j, k)),
+                        Style(
+                            color=Color.from_rgb(r, g, b),
+                            bgcolor=Color.from_rgb(i, j, k),
+                            bold=bold,
+                        ),
                     )
                     for c, r, g, b, i, j, k in row.tolist()
                 ],

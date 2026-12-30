@@ -35,11 +35,13 @@ def terminal_geometry():
     return fcntl.ioctl(1, termios.TIOCGWINSZ, bytes(8))
 
 
-def ratio(s):
+def ratio(s, *, terminal_size=None):
     if s.cell_ratio:
         return s.cell_ratio
     try:
         rows, cols, x, y = struct.unpack("HHHH", terminal_geometry())
+        if terminal_size and (cols, rows) != terminal_size and rows and cols:
+            return None
         if all((rows, cols, x, y)):
             return x * rows / (y * cols)
     except OSError:

@@ -7,7 +7,7 @@ from functools import partial
 import httpx
 from rich.cells import cell_len
 from rich.text import Text
-from textual import on
+from textual import events, on
 from textual.app import App, ComposeResult
 from textual.binding import Binding
 from textual.containers import Container, ScrollableContainer
@@ -27,9 +27,9 @@ from asciigen.engine.animation import (
     typography,
 )
 from asciigen.engine.evaluate import ANSI, select_render
+from asciigen.engine.precision import convert as convert_grid
 from asciigen.engine.precision import dimensions as precision_dimensions
-from asciigen.engine.precision import fitted
-from asciigen.engine.render import font_file
+from asciigen.engine.render import font_file, ratio
 from asciigen.ui.artwork import Artwork, ink_styles, margin_shift
 from asciigen.ui.importer import Importer
 from asciigen.ui.local import copy_grid, inventory
@@ -104,6 +104,14 @@ def plain_label(value):
     return "".join(c if c == "\n" or c.isprintable() else " " for c in str(value))
 
 
+class Viewport(ScrollableContainer):
+    def scroll_to(self, *args, **kwargs):
+        # Interpolating a page of truecolor cells can queue many full frames.
+        if self.is_mounted and self.query_one(Artwork).precision is not None:
+            kwargs["animate"] = False
+        super().scroll_to(*args, **kwargs)
+
+
 class StudioApp(App):
     TITLE = "ASCII//GEN"
     CSS = """
@@ -174,6 +182,11 @@ class StudioApp(App):
         self.recalled = None
         self.resize_timer = None
         self.resize_control = None
+        self.geometry_timer = None
+        self.pending_geometry = None
+        self.preview_owner = None
+        self.previews = {}
+        self.display_fit = False
         self.panel = ""
         self.history_rows = []
         self.history_marks: set[int] = set()
@@ -188,7 +201,7 @@ class StudioApp(App):
     def compose(self) -> ComposeResult:
         yield Static(id="brand")
         with Container(id="stage"):
-            with ScrollableContainer(id="viewport"):
+            with Viewport(id="viewport"):
                 yield Artwork("", id="art", markup=False)
             yield Static(id="welcome")
             yield RichLog(id="conversation", classes="panel", markup=False, wrap=True, min_width=1)
@@ -276,7 +289,8 @@ class StudioApp(App):
         elif self.panel and not self.busy:
             label = Text()
         if self.grid and not self.panel and (not self.busy or self.revealing):
-            label.append("   " + ("Fit" if s.fit else "Full") + "  " + self.grid, "#b9b6c5")
+            fitting = self.display_fit if self.result and self.result.master else s.fit
+            label.append("   " + ("Fit" if fitting else "Full") + "  " + self.grid, "#b9b6c5")
         if self.screen.has_class("expanded"):
             label.append("   F8 fit/full   Esc return", "#ada5c2")
         self.query_one("#status", Static).update(label)
@@ -320,20 +334,30 @@ class StudioApp(App):
     def show_art(self, art, result=None):
         active = result or self.result
         canvas = self.query_one(Artwork)
-        canvas.precision = None
+        if active is not self.preview_owner:
+            self.previews.clear()
+            self.preview_owner = active if active and active.master else None
         if active and active.master:
+            self.display_fit = self.studio.s.fit
+            if active.preview and active.preview.data.nbytes <= 2**20:
+                self.previews[active.preview.spec.size] = active.preview
+                if len(self.previews) > 3:
+                    del self.previews[next(iter(self.previews))]
             current = active.preview or active.master
+            same = canvas.precision is current
             canvas.precision = current
             w, h = current.spec.size
-            canvas.styles.width = w
-            canvas.styles.height = h
-            canvas.update("")
-            canvas.refresh()
+            if not same:
+                canvas.styles.width = w
+                canvas.styles.height = h
+                canvas.update("")
+                canvas.refresh()
             self.grid = f"{w}×{h}"
             if active.preview:
                 self.grid += f"   master {active.master.spec.width}×{active.master.spec.height}"
             self.chrome()
             return w, h
+        canvas.precision = None
         grid = Text.from_ansi(art, no_wrap=True, overflow="ignore")
         rows = grid.plain.splitlines()
         width = max(map(cell_len, rows), default=0)
@@ -771,6 +795,34 @@ class StudioApp(App):
         box.value = self.recalled
         box.cursor_position = len(box.value)
 
+    async def on_event(self, event):
+        # Textual otherwise performs layout and sends a complete screen for
+        # every intermediate SIGWINCH. Keep input flowing during the burst.
+        if (
+            isinstance(event, events.Resize)
+            and self.result
+            and self.result.master
+            and not self.revealing
+            and not self.panel
+            and not isinstance(self.screen, Importer)
+        ):
+            self.invalidate_resize()
+            self.pending_geometry = event
+            if self.geometry_timer:
+                self.geometry_timer.stop()
+            self.geometry_timer = self.set_timer(0.075, self.flush_geometry)
+            return
+        if isinstance(event, events.Resize) and self.geometry_timer:
+            self.geometry_timer.stop()
+            self.pending_geometry = self.geometry_timer = None
+        await super().on_event(event)
+
+    async def flush_geometry(self):
+        event = self.pending_geometry
+        self.pending_geometry = self.geometry_timer = None
+        if event:
+            await super().on_event(event)
+
     def on_resize(self, event):
         self.screen.set_class(
             self.busy or self.result is not None or event.size.height <= 30, "compact"
@@ -789,7 +841,15 @@ class StudioApp(App):
 
     def schedule_resize(self):
         self.invalidate_resize()
+        if self.result and self.result.master:
+            if self.studio.s.fit or self.result.preview or self.display_fit:
+                self.resize_timer = self.set_timer(0.035, self.start_preview)
+            return
         self.resize_timer = self.set_timer(0.15, self.resize_art)
+
+    def start_preview(self):
+        if self.pending_geometry is None:
+            self.run_worker(self.resize_art(), group="preview", exclusive=True)
 
     async def resize_art(self):
         r = self.result
@@ -809,7 +869,26 @@ class StudioApp(App):
 
     async def refit(self, r, s, bounds, revision, control):
         if r.master:
-            preview = await asyncio.to_thread(fitted, r.image, s, r.master, bounds, control.check)
+            preview = None
+            if bounds:
+                # A later SIGWINCH may already have updated ioctl while Textual
+                # is still composing the previous window. Never mix snapshots.
+                terminal_size = None if self.is_headless else (self.size.width, self.size.height)
+                aspect = ratio(s, terminal_size=terminal_size)
+                if aspect is None:
+                    return
+                frozen = s.model_copy(update={"cell_ratio": aspect})
+                spec = precision_dimensions(
+                    r.image, frozen, r.master.spec.mode, bounds=bounds, style=r.master.spec.style
+                )
+                if spec.size != r.master.spec.size:
+                    preview = self.previews.get(spec.size) if self.preview_owner is r else None
+                    if preview is None:
+                        preview = await asyncio.to_thread(
+                            convert_grid, r.image, frozen, spec, control.check
+                        )
+                if terminal_size and ratio(s, terminal_size=terminal_size) != aspect:
+                    return
             art = r.art
         elif r.image is None:
             art = await asyncio.to_thread(
@@ -861,6 +940,8 @@ class StudioApp(App):
 
     def on_unmount(self):
         self.invalidate_resize()
+        if self.geometry_timer:
+            self.geometry_timer.stop()
         self.live_timer.stop()
         self.control.stop.set()
         self.studio.slot.close()
@@ -938,10 +1019,15 @@ class StudioApp(App):
         )
         self.studio.s = result.settings.model_copy(update=playback)
         self.query_one("#viewport").scroll_home(animate=False)
-        self.show_art(result.art)
+        if result.master and self.studio.s.fit:
+            self.invalidate_resize()
+            self.start_preview()
+        else:
+            self.show_art(result.art)
         self.query_one(Input).placeholder = "❯  Refine this artwork or describe a new subject"
         self.status(f"Restored #{result.history_id}")
-        self.schedule_resize()
+        if not result.master:
+            self.schedule_resize()
 
     def rerender(self):
         r = self.result
@@ -1210,8 +1296,12 @@ class StudioApp(App):
                 cmd in PRESETS or cmd in {"mono", "ascii", "gray", "color", "blocks", "braille"}
             ):
                 self.rerender()
-            elif cmd in {"fit"}:
-                self.schedule_resize()
+            elif cmd == "fit":
+                if self.result and self.result.master:
+                    self.invalidate_resize()
+                    self.start_preview()
+                else:
+                    self.schedule_resize()
         if cmd in {"context", "settings", "stats", "models"} and not self.panel:
             self.action_panel("conversation")
             if not self.busy:
