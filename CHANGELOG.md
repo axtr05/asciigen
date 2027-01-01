@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.7.0.dev3 · Local development
+
+- Added a brighter strict ASCII option with light and dark glyph strokes on a single neutral-gray background. Supports RGB, Grayscale, native PNG and the existing export formats.
+- Documented per-window Alacritty spacing for users who prefer a black canvas.
+
 ## 0.7.0.dev2 · Local development
 
 - Refined precision ASCII midtones and reduced repeating row texture using measured glyph coverage and stroke profiles. Existing cached masters keep their renderer.
