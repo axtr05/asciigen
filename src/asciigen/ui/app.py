@@ -895,7 +895,12 @@ class StudioApp(App):
                     return
                 frozen = s.model_copy(update={"cell_ratio": aspect})
                 spec = precision_dimensions(
-                    r.image, frozen, r.master.spec.mode, bounds=bounds, style=r.master.spec.style
+                    r.image,
+                    frozen,
+                    r.master.spec.mode,
+                    bounds=bounds,
+                    style=r.master.spec.style,
+                    ink_revision=r.master.spec.ink_revision,
                 )
                 if spec.size != r.master.spec.size:
                     preview = self.previews.get(spec.size) if self.preview_owner is r else None
@@ -1080,7 +1085,12 @@ class StudioApp(App):
             elif cmd == "larger":
                 width *= 2
             spec = precision_dimensions(
-                r.image, s, r.master.spec.mode, width, style=r.master.spec.style
+                r.image,
+                s,
+                r.master.spec.mode,
+                width,
+                style=r.master.spec.style,
+                ink_revision=r.master.spec.ink_revision,
             )
             self.start("Local image", r.image, spec=spec)
             return

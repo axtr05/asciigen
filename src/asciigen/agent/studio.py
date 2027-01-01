@@ -161,7 +161,13 @@ class Studio:
         control.check()
         ik = key("import", image.size, hashlib.sha256(image.tobytes()).hexdigest())
         ak = key(
-            "precision-v3", ik, spec.model_dump(), grid_font(self.s, spec.style), self.s.font_px
+            "precision-v4" if spec.ink_revision == 2 else "precision-v3",
+            ik,
+            spec.model_dump(exclude={"ink_revision"})
+            if spec.ink_revision == 1
+            else spec.model_dump(),
+            grid_font(self.s, spec.style),
+            self.s.font_px,
         )
         grid = Grid.unpack(spec, self.store.get(ak))
         hit = grid is not None

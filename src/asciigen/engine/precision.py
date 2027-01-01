@@ -25,6 +25,7 @@ class Spec(BaseModel):
     mode: Literal["rgb", "gray"]
     # Absence in a saved 09A context always means the original two-color solver.
     style: Literal["ascii", "photographic"] = "photographic"
+    ink_revision: Literal[1, 2] = 1
     source_aspect: float | None = Field(None, gt=0)
     width: int = Field(ge=1, le=MAX_AXIS)
     height: int = Field(ge=1, le=MAX_AXIS)
@@ -45,7 +46,9 @@ class Spec(BaseModel):
         return f"{self.width}×{self.height} cells · {self.width * self.height * 7 / 2**20:.2f} MiB master"
 
 
-def dimensions(image, settings, mode, resolution="auto", bounds=None, *, style="ascii"):
+def dimensions(
+    image, settings, mode, resolution="auto", bounds=None, *, style="ascii", ink_revision=2
+):
     aspect = ratio(settings)
     slope = image.height * aspect / image.width
     # Reserve work space for source encoding, the strip matcher and cache writes.
@@ -79,6 +82,7 @@ def dimensions(image, settings, mode, resolution="auto", bounds=None, *, style="
     return Spec(
         mode=mode,
         style=style,
+        ink_revision=ink_revision if style == "ascii" else 1,
         width=width,
         height=height,
         aspect=aspect,
@@ -238,11 +242,56 @@ def ink_match(patches, bank, search):
     return cells
 
 
+@lru_cache(maxsize=8)
+def row_harmonic(path, size):
+    # Compare the normalized first harmonic of horizontal ink averaged across
+    # the font cell. Repeating high-amplitude profiles accentuates character rows.
+    masks = atlas(PRINTABLE[1:], path, size)
+    profile = masks.mean(axis=2)
+    energy = np.abs(np.fft.rfft(profile, axis=1))
+    return (energy[:, 1] / np.maximum(1e-6, energy[:, 0])).astype("f")
+
+
+def bright_ink_match(patches, bank, search, harmonic):
+    vectors, coverage, _ = bank
+    density = coverage / max(1e-6, coverage.max())
+    rgb = patches.mean(1) / 255
+    peak = rgb.max(1)
+    luma = np.einsum("npc,c->np", patches, LUMA) / 255
+
+    # Lift midtones inside the font's reachable range. Prefer slightly denser
+    # glyphs than that budget requires so visible ink can stay below clipping.
+    target = peak**0.64
+    desired = np.minimum(1, target + 0.26 * np.sqrt(peak) * (1 - peak))
+    structure = multiscale(luma)
+    structure /= np.maximum(1, np.linalg.norm(structure, axis=1, keepdims=True))
+    weight = 5 + 4 * desired
+    idx = search(
+        np.column_stack((structure, 2 * weight * desired, weight)),
+        np.column_stack((vectors, density, -(density**2) - 0.08 * harmonic**2)),
+        signed=True,
+    )
+
+    # Use a common gain for all channels to preserve the source hue.
+    value = np.minimum(1, target / np.maximum(density[idx], 1e-6))
+    foreground = rgb * (255 * value / np.maximum(peak, 1e-6))[:, None]
+    cells = np.zeros((len(idx), 7), dtype=np.uint8)
+    cells[:, 0] = idx + 33
+    cells[:, 1:4] = np.rint(foreground)
+    return cells
+
+
 def convert(image, settings, spec, check=lambda: None, progress=lambda _: None, search=nearest):
     check()
     width, height = spec.size
-    bank = dictionary(grid_font(settings, spec.style), settings.font_px, spec.style == "ascii")
+    font = grid_font(settings, spec.style)
+    bank = dictionary(font, settings.font_px, spec.style == "ascii")
     matcher = ink_match if spec.style == "ascii" else match
+    harmonic = (
+        row_harmonic(font, settings.font_px)
+        if spec.style == "ascii" and spec.ink_revision == 2
+        else None
+    )
     data = np.empty((height, width, 7), dtype=np.uint8)
     step = max(1, 8192 // width)
     last = -1
@@ -259,7 +308,12 @@ def convert(image, settings, spec, check=lambda: None, progress=lambda _: None, 
         )
         if spec.mode == "gray":
             patches[:] = np.einsum("npc,c->np", patches, LUMA)[:, :, None]
-        data[y:end] = matcher(patches, bank, search).reshape(-1, width, 7)
+        cells = (
+            matcher(patches, bank, search)
+            if harmonic is None
+            else bright_ink_match(patches, bank, search, harmonic)
+        )
+        data[y:end] = cells.reshape(-1, width, 7)
         percent = end * 100 // height
         if percent != last:
             progress(f"Matching glyphs · {percent}%")
@@ -272,7 +326,14 @@ def convert(image, settings, spec, check=lambda: None, progress=lambda _: None, 
 def fitted(image, settings, master, bounds, check):
     if not bounds:
         return None
-    spec = dimensions(image, settings, master.spec.mode, bounds=bounds, style=master.spec.style)
+    spec = dimensions(
+        image,
+        settings,
+        master.spec.mode,
+        bounds=bounds,
+        style=master.spec.style,
+        ink_revision=master.spec.ink_revision,
+    )
     if spec.size == master.spec.size:
         return None
     return convert(image, settings, spec, check)
