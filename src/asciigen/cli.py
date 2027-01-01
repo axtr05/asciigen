@@ -114,7 +114,7 @@ def main(argv=None):
     p.add_argument(
         "--precision",
         choices=("rgb", "gray"),
-        help="convert --image with font-aware color matching",
+        help="render --image or --prompt with font-aware precision matching",
     )
     p.add_argument(
         "--maximum",
@@ -146,15 +146,15 @@ def main(argv=None):
         if (
             a.output or a.maximum or a.pixels or a.cuda_search or a.style or a.background
         ) and not a.precision:
-            raise ValueError("Use --image PATH --precision rgb or gray")
+            raise ValueError("Use --image PATH or --prompt TEXT with --precision rgb or gray")
         if a.precision and (
-            not a.image
+            not (a.image or a.prompt)
             or (a.maximum and a.columns is not None)
             or (a.pixels and not a.output)
             or (a.tui and (a.cuda_search or a.output))
         ):
             raise ValueError(
-                "Use --image PATH --precision rgb|gray [--maximum | --columns N] [--tui | --output FILE [--pixels SIZE]]"
+                "Use --image PATH or --prompt TEXT with --precision rgb|gray [--maximum | --columns N] [--tui | --output FILE [--pixels SIZE]]"
             )
         if a.style == "photographic" and a.background is not None:
             raise ValueError("--background applies to precision ASCII")
@@ -179,9 +179,17 @@ def main(argv=None):
             and not a.text.strip()
         ):
             raise ValueError("Enter a printable single-line prompt")
+        studio = Studio(s) if a.prompt or a.tui or not a.precision else None
+        spec = None
         if a.precision:
-            from asciigen.engine.grid_export import export, export_notice, lines
-            from asciigen.engine.precision import convert, cuda_search, dimensions, nearest
+            from asciigen.engine.grid_export import FORMATS, export, export_notice, lines
+            from asciigen.engine.precision import (
+                PrecisionOptions,
+                convert,
+                cuda_search,
+                dimensions,
+                nearest,
+            )
 
             width = "maximum" if a.maximum else a.columns if a.columns is not None else "auto"
             bounds = (
@@ -190,35 +198,67 @@ def main(argv=None):
                 and sys.stdout.isatty()
                 else None
             )
-            spec = dimensions(
-                im,
-                s,
-                a.precision,
-                width,
-                bounds,
+            options = PrecisionOptions(
+                mode=a.precision,
+                resolution=width,
                 style=a.style or "ascii",
                 background=a.background or "black",
             )
-            log_status(spec.estimate)
+            spec = options
+            if a.image:
+                if bounds:
+                    spec = dimensions(
+                        im,
+                        s,
+                        options.mode,
+                        options.resolution,
+                        bounds,
+                        style=options.style,
+                        background=options.background,
+                    )
+                else:
+                    spec = options.grid(im, s)
+                log_status(spec.estimate)
             if not a.tui:
                 fmt = a.output.suffix.lower()[1:] if a.output else "ansi"
+                if fmt not in FORMATS:
+                    raise ValueError("Choose a TXT, ANSI, SVG, HTML or PNG output")
                 if a.pixels and fmt != "png":
                     raise ValueError("--pixels requires PNG output")
-                notice = export_notice(spec, s, fmt, a.pixels or "")
+                search = cuda_search if a.cuda_search else nearest
+                if a.prompt:
+                    ctrl = Control()
+                    ctrl.profile = s.timing
+                    result = studio.run(
+                        a.prompt, precision=options, control=ctrl, search=search, log=log_status
+                    )
+                    if ctrl.profile:
+                        print(json.dumps(ctrl.timings), file=sys.stderr)
+                    grid = result.master
+                    if grid is None:
+                        if a.output:
+                            if fmt != "txt":
+                                raise ValueError("The prompt produced typography. Save as TXT.")
+                            with a.output.open("x", encoding="ascii", newline="\n") as f:
+                                f.write(result.art + "\n")
+                        else:
+                            print(result.art)
+                        return 0
+                else:
+                    grid = convert(im, s, spec, search=search)
+                notice = export_notice(grid.spec, s, fmt, a.pixels or "")
                 if notice:
                     log_status(notice)
-                grid = convert(im, s, spec, search=cuda_search if a.cuda_search else nearest)
                 if a.output:
                     log_status(str(export(a.output, grid, s, a.pixels or "")))
                 else:
                     sys.stdout.writelines(lines(grid, "ansi"))
                 return 0
-        studio = Studio(s)
         if a.tui or prompt is None:
             from asciigen.ui.app import StudioApp
 
             initial = (prompt, im, a.text is not None) if prompt else None
-            if a.precision:
+            if a.precision and a.image:
                 initial = ("Local image", im, False)
             app = StudioApp(studio, initial, initial_spec=spec if a.precision else None)
             if a.generation:

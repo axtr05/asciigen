@@ -8,7 +8,7 @@ from textual.screen import ModalScreen
 from textual.widgets import Input, Static
 
 from asciigen.agent.studio import local_path, read_image
-from asciigen.engine.precision import dimensions
+from asciigen.engine.precision import PrecisionOptions
 
 
 class Importer(ModalScreen):
@@ -18,24 +18,46 @@ class Importer(ModalScreen):
     Importer Input {width:70; max-width:96%}
     """
 
-    def __init__(self, path, settings):
+    def __init__(self, path, settings, *, for_prompts=False, image=None, options=None):
         super().__init__()
         self.path = path
         self.settings = settings
-        self.image = None
+        self.image = image
+        self.for_prompts = for_prompts
+        self.ink_revision = options.ink_revision if options and options.style == "ascii" else 2
         self.field = 0
-        self.mode = 0
-        self.style = 0
-        self.resolution = 0
-        self.columns = ""
+        self.mode = int(options is not None and options.mode == "gray")
+        self.style = (
+            1
+            if options and options.style == "photographic"
+            else 2
+            if options and options.background == "neutral"
+            else 0
+        )
+        resolution = options.resolution if options else "auto"
+        self.resolution = 2 if isinstance(resolution, int) else int(resolution == "maximum")
+        self.columns = str(resolution) if self.resolution == 2 else ""
         self.spec = None
 
     def compose(self):
-        yield Static("ASCII//GEN   /   Local image\n", id="title")
-        yield Input(value=self.path, placeholder="Paste an image path and press Enter", id="path")
+        title = (
+            "Precision prompts"
+            if self.for_prompts
+            else "Retained source"
+            if self.image
+            else "Local image"
+        )
+        yield Static(f"ASCII//GEN   /   {title}\n", id="title")
+        if not self.for_prompts and self.image is None:
+            yield Input(
+                value=self.path, placeholder="Paste an image path and press Enter", id="path"
+            )
         yield Static("Enter open   Esc cancel", id="options")
 
     def on_mount(self):
+        if self.for_prompts or self.image is not None:
+            self.describe()
+            return
         self.query_one(Input).focus()
         if self.path:
             self.load(self.path)
@@ -63,7 +85,12 @@ class Importer(ModalScreen):
 
     def describe(self):
         im = self.image
-        screen = Text(f"{im.width}×{im.height} pixels\n\n", "#aba7bc")
+        source = (
+            f"{im.width}×{im.height} pixels"
+            if im
+            else "Character grid follows the generated source"
+        )
+        screen = Text(f"{source}\n\n", "#aba7bc")
         selection = ["Automatic", "Maximum", "Custom  " + (self.columns or "type columns")][
             self.resolution
         ]
@@ -81,7 +108,7 @@ class Importer(ModalScreen):
         screen.append(
             "\n"
             + (
-                "Ink and background colors preserve photographic tones."
+                "Hybrid ANSI · stroke and cell background colors depict the image."
                 if self.style == 1
                 else "Colored strokes form the image on a uniform canvas."
             ),
@@ -92,22 +119,24 @@ class Importer(ModalScreen):
             info = "Enter a column count"
         else:
             try:
-                self.spec = dimensions(
-                    im,
-                    self.settings,
-                    ("rgb", "gray")[self.mode],
-                    ("auto", "maximum", self.columns)[self.resolution],
+                options = PrecisionOptions(
+                    mode=("rgb", "gray")[self.mode],
+                    resolution=("auto", "maximum", self.columns)[self.resolution],
                     style="photographic" if self.style == 1 else "ascii",
                     background="neutral" if self.style == 2 else "black",
+                    ink_revision=2 if self.style == 2 else self.ink_revision,
                 )
-                info = self.spec.estimate
-                if self.spec.width * self.spec.height > 1_000_000:
-                    info += " · large grid"
+                self.spec = options if self.for_prompts else options.grid(im, self.settings)
+                if self.for_prompts:
+                    info = "Applies to new visual prompts in this session"
+                else:
+                    info = self.spec.estimate
+                    if self.spec.width * self.spec.height > 1_000_000:
+                        info += " · large grid"
             except ValueError as exc:
                 info = str(exc)
-        screen.append(
-            "\n" + info + "\n\n↑↓ select   ←→ change   Enter convert   Esc cancel", "#b9b6c5"
-        )
+        action = "apply" if self.for_prompts else "convert"
+        screen.append(f"\n{info}\n\n↑↓ select   ←→ change   Enter {action}   Esc cancel", "#b9b6c5")
         self.query_one("#options", Static).update(screen)
 
     def on_key(self, event: events.Key):
@@ -116,7 +145,7 @@ class Importer(ModalScreen):
             event.stop()
             self.dismiss(None)
             return
-        if self.image is None:
+        if not self.for_prompts and self.image is None:
             return
         event.stop()
         if key == "enter" and self.spec:

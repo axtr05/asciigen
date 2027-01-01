@@ -15,7 +15,15 @@ from asciigen.config import ROOT, Settings
 from asciigen.engine.animation import Cancelled, Control, typography
 from asciigen.engine.evaluate import ANSI, evaluate, select_render
 from asciigen.engine.imagegen import PipelineSlot, device_lease, generate, snapshot
-from asciigen.engine.precision import Grid, Spec, convert, fitted, grid_font
+from asciigen.engine.precision import (
+    Grid,
+    PrecisionOptions,
+    Spec,
+    convert,
+    fitted,
+    grid_font,
+    nearest,
+)
 from asciigen.engine.render import compact_grid, dimensions, font_file, snapshot_geometry
 from asciigen.engine.store import Store, key
 
@@ -157,9 +165,22 @@ class Studio:
         self.slot = slot or PipelineSlot()
         self.state = State.IDLE
 
-    def precision(self, image, spec, control, log, bounds=None):
+    def precision(
+        self,
+        image,
+        spec,
+        control,
+        log,
+        bounds=None,
+        *,
+        prompt=None,
+        seed=0,
+        plan=None,
+        image_key="",
+        search=nearest,
+    ):
         control.check()
-        ik = key("import", image.size, hashlib.sha256(image.tobytes()).hexdigest())
+        ik = image_key or key("import", image.size, hashlib.sha256(image.tobytes()).hexdigest())
         ak = key(
             "precision-v4" if spec.ink_revision == 2 else "precision-v3",
             ik,
@@ -178,22 +199,28 @@ class Studio:
         grid = Grid.unpack(spec, self.store.get(ak))
         hit = grid is not None
         if not hit:
-            grid = convert(image, self.s, spec, control.check, log)
+            with control.measure("precision_master"):
+                grid = convert(image, self.s, spec, control.check, log, search)
         preview = fitted(image, self.s, grid, bounds, control.check)
         control.check()
         log("Caching local artwork")
-        if not hit or self.store.get(ik) is None:
+        if self.store.get(ik) is None:
             self.store.put(ik, image)
         if not hit:
             self.store.put(ak, grid.data.tobytes())
         control.check()
         label = "ASCII Neutral" if spec.background == "neutral" else spec.style.title()
         return Result(
-            f"Image · {spec.mode.upper()} · {label} · {spec.width}×{spec.height}",
-            0,
+            prompt or f"Image · {spec.mode.upper()} · {label} · {spec.width}×{spec.height}",
+            seed,
             grid.text(),
             image,
-            report=spec.model_dump(),
+            report={
+                **spec.model_dump(),
+                "source_pixels": image.size,
+                "image_calls": control.image_calls,
+            },
+            plan=plan,
             cache_hit=hit,
             image_key=ik,
             art_key=ak,
@@ -267,6 +294,8 @@ class Studio:
         retained: Plan | None = None,
         edit=False,
         source_key="",
+        precision: PrecisionOptions | Spec | None = None,
+        search=nearest,
     ):
         start = time.perf_counter()
         s = self.s.inference_settings()
@@ -445,6 +474,32 @@ class Studio:
                         else:
                             log("Image cache hit")
             enter(State.RENDERING)
+            if precision is not None and not text:
+                im = im.convert("RGB") if im.mode != "RGB" else im
+                spec = (
+                    precision.grid(im, self.s)
+                    if isinstance(precision, PrecisionOptions)
+                    else precision
+                )
+                log(spec.estimate)
+                result = self.precision(
+                    im,
+                    spec,
+                    control,
+                    log,
+                    bounds,
+                    prompt=prompt,
+                    seed=seed,
+                    plan=p,
+                    image_key=ik,
+                    search=search,
+                )
+                if record:
+                    self.remember(result)
+                enter(State.COMPLETE)
+                if control.profile:
+                    control.timings["art_available"] = time.perf_counter() - start
+                return result
             report = {}
             hit = False
             if text:

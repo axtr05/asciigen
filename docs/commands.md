@@ -60,6 +60,9 @@ New typography uses the configured local font and printable ASCII. Long words wr
 | `/skip` | Finish current reveal |
 | `/regenerate` | Repeat previous prompt and seed |
 | `/variation` | Request an unused seed for the previous image prompt |
+| `/precision` | Choose precision rendering for new visual prompts in this session |
+| `/precision current` | Render the retained source again with new precision settings |
+| `/classic` | Select Classic for new visual prompts |
 | `/image [PATH]` | [Convert a local photograph](#precision-image-conversion) |
 | `/save` | For precision imports see below. Otherwise export current art, `/save original` for the initial grid or `/save max` for 480 columns |
 | `/stats` | Show device and render statistics |
@@ -156,6 +159,21 @@ Saved studio preferences override corresponding defaults for fit, live, generati
 `/list ID` also reopens a saved work. Use `/save` for the current static grid, including typography. For classic image work, `/save max` rerenders the retained source at 480 columns.
 
 For launch paths, terminal zoom, maximum-detail viewing and custom export filenames, see the [README](../README.md#viewing-more-detail-with-f8-f11-and-terminal-zoom).
+
+## Precision prompt generation
+
+Use `/precision` to configure subsequent visual prompts in the current session. The chooser works like `/image`. Select RGB or Grayscale and choose ASCII Black, ASCII Neutral or Photographic. Pick Automatic, Maximum or Custom, then Enter. Esc keeps the current selection. Use `/classic` to select Classic for new prompts. Typography continues to use the existing text renderer.
+
+A precision prompt uses the same local planner, checkpoint, source resolution, scheduler and seed as a Classic prompt. `/fast` and `/balanced` use 512×512 Turbo, and `/quality` uses 1024×1024 SDXL Base with provisioned local weights. The default configured preset follows TOML. These are model pixel dimensions. Precision resolution sets the independent character grid after generation. Maximum targets 3840 columns and can reduce that width for tall sources or memory limits. Custom can request 480, 960, 1920 or 3840 columns if they fit the current geometry and limits.
+
+Use `/precision current` to change the style, color or resolution of the current or reopened retained source. It skips both planning and inference. `/columns N` adjusts only precision width. Precision `/rerender` reuses the source. Visual edits, `/variation` and `/regenerate` preserve the active generated artwork's precision style. A variation uses a fresh seed. Regenerate repeats the stored prompt and seed with the current model settings and can use the source cache. F8 and F11 inspect and pan the finished master. Precision results appear directly after matching. Classic generation retains the cinematic reveal.
+
+```bash
+asciigen --offline --generation balanced --prompt "samurai beneath cherry blossoms" --precision rgb --background neutral --columns 960 --tui
+asciigen --offline --prompt "grayscale mountain landscape" --precision gray --style photographic --maximum --seed 187 --output mountain.ansi
+```
+
+Omit `--precision` for Classic. Precision accepts the same flags for local images and prompts, including `--output`, `--pixels` and direct CLI `--cuda-search`. The latter only controls glyph matching. Actual prompt-to-image inference requires the provisioned CUDA backend. For a prompt that resolves to typography, use TXT or stdout. CLI visual prompts record successful results in history. Direct local image conversion uses no history entry.
 
 ## Precision image conversion
 

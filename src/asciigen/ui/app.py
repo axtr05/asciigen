@@ -28,6 +28,7 @@ from asciigen.engine.animation import (
 )
 from asciigen.engine.evaluate import ANSI, select_render
 from asciigen.engine.grid_export import export_notice
+from asciigen.engine.precision import PrecisionOptions, Spec
 from asciigen.engine.precision import convert as convert_grid
 from asciigen.engine.precision import dimensions as precision_dimensions
 from asciigen.engine.render import font_file, ratio
@@ -54,7 +55,7 @@ COMMANDS = {
     "context": "show the active subject and recent edits",
     "rerender": "render the current source again",
     "larger": "increase the active character width to the next canvas size",
-    "columns": "rerender at an exact width, 1–480",
+    "columns": "rerender at an exact width within the active renderer’s limits",
     "contrast": "use stronger local contrast and tonal separation",
     "tone": "adjust ASCII brightness (dark or light)",
     "palette": "set the printable ASCII palette",
@@ -84,6 +85,8 @@ COMMANDS = {
     "pause": "pause or resume live scanline",
     "skip": "finish current reveal",
     "regenerate": "repeat previous prompt and seed",
+    "classic": "use the classic renderer for new prompts",
+    "precision": "choose prompt rendering or use /precision current to reuse a source",
     "image": "[local path] · convert an image to RGB or grayscale ASCII",
     "save": "original/max · precision images also support txt, ansi, png [4k], html, svg",
     "stats": "show device and render statistics",
@@ -169,6 +172,7 @@ class StudioApp(App):
         self.reveals = RevealCache()
         self.initial = initial
         self.initial_spec = initial_spec
+        self.prompt_precision = initial_spec if isinstance(initial_spec, PrecisionOptions) else None
         self.original_art = ""
         self.result = None
         self.control = Control()
@@ -569,7 +573,7 @@ class StudioApp(App):
         self.control = Control()
         self.control.profile = self.studio.s.timing
         self.active_prompt = self.request_line or prompt
-        self.status("Matching glyphs" if spec else "Understanding concept")
+        self.status("Matching glyphs" if spec and image else "Understanding concept")
         self.query_one("#conversation", RichLog).write(
             Text("❯ " + plain_label(self.active_prompt), "bold #cbb4f4")
         )
@@ -589,9 +593,15 @@ class StudioApp(App):
         worker = Studio(s, self.studio.store, self.studio.slot)
         loop = asyncio.get_running_loop()
         bounds = self.bounds()
+        control = self.control
 
         def progress(message):
-            if self.is_running and not self.control.stop.is_set():
+            if (
+                self.is_running
+                and self.busy
+                and self.control is control
+                and not control.stop.is_set()
+            ):
                 stages = {
                     "Understanding": "Understanding concept",
                     "Planning": "Designing composition",
@@ -609,7 +619,7 @@ class StudioApp(App):
                     self.status(message.replace("Diffusion", "Generating image"))
 
         try:
-            if spec:
+            if isinstance(spec, Spec) and not source_key:
                 result = await asyncio.to_thread(
                     worker.precision,
                     image,
@@ -628,6 +638,7 @@ class StudioApp(App):
                     font=font,
                     control=self.control,
                     record=False,
+                    precision=spec,
                     retained=retained,
                     edit=edit,
                     source_key=source_key,
@@ -636,7 +647,7 @@ class StudioApp(App):
                 )
             self.query_one("#viewport").scroll_home(animate=False)
             reveal_start = time.perf_counter()
-            if not spec and reveal_duration(s) and not self.control.skip.is_set():
+            if result.master is None and reveal_duration(s) and not self.control.skip.is_set():
                 self.revealing = True
                 try:
                     await self.play_reveal(result, s)
@@ -656,7 +667,7 @@ class StudioApp(App):
             self.original_art = result.art
             self.show_art(result.art)
             details = f"  #{result.history_id}   {self.grid}"
-            if not spec:
+            if result.plan or result.master is None:
                 details += f"   ·   seed {result.seed}"
             self.message(details + "\n")
             if result.plan and not result.plan.recognized:
@@ -1019,9 +1030,17 @@ class StudioApp(App):
             if not r.plan:
                 self.message("This source has no artistic plan. Describe a new visual scene.")
                 return
-            self.start(line, retained=r.plan, edit=True, seed=r.seed)
+            self.start(
+                line,
+                retained=r.plan,
+                edit=True,
+                seed=r.seed,
+                spec=PrecisionOptions.from_spec(r.master.spec)
+                if r.master
+                else self.prompt_precision,
+            )
         elif decision.intent == Intent.VISUAL:
-            self.start(line)
+            self.start(line, spec=self.prompt_precision)
         elif decision.intent == Intent.TEXT and not line.startswith("/"):
             if decision.argument == line:
                 self.message("Standalone nonvisual concept · typography")
@@ -1035,6 +1054,29 @@ class StudioApp(App):
             self.start("Local image", image, spec=spec)
         else:
             self.schedule_resize()
+
+    def configured_precision(self, selection):
+        if selection:
+            _, self.prompt_precision = selection
+            self.message("Precision selected for new visual prompts · /classic restores Classic")
+        self.schedule_resize()
+
+    def converted_source(self, selection):
+        if selection and self.result and self.result.image is selection[0]:
+            self.render_source(selection[1])
+        else:
+            self.schedule_resize()
+
+    def render_source(self, spec):
+        r = self.result
+        self.start(
+            r.prompt,
+            r.image,
+            seed=r.seed,
+            retained=r.plan,
+            source_key=r.image_key,
+            spec=spec,
+        )
 
     def reopen(self, result):
         self.result = result
@@ -1080,7 +1122,10 @@ class StudioApp(App):
         if (
             self.result
             and self.result.master
-            and cmd in {"rerender", "columns", "larger", "regenerate"}
+            and (
+                cmd in {"rerender", "columns", "larger"}
+                or (cmd == "regenerate" and not self.result.plan)
+            )
         ):
             r = self.result
             width = r.master.spec.width
@@ -1097,7 +1142,7 @@ class StudioApp(App):
                 ink_revision=r.master.spec.ink_revision,
                 background=r.master.spec.background,
             )
-            self.start("Local image", r.image, spec=spec)
+            self.render_source(spec)
             return
         if cmd == "exit":
             self.control.stop.set()
@@ -1142,6 +1187,31 @@ class StudioApp(App):
             self.query_one("#conversation", RichLog).clear()
             self.check_device()
             self.status("New conversation")
+        elif cmd == "classic":
+            if arg:
+                raise ValueError("Use /classic")
+            self.prompt_precision = None
+            self.message("Classic selected for new visual prompts")
+        elif cmd == "precision":
+            self.invalidate_resize()
+            if not arg:
+                self.push_screen(
+                    Importer("", s.model_copy(), for_prompts=True, options=self.prompt_precision),
+                    self.configured_precision,
+                )
+            elif arg == "current" and self.result and self.result.image is not None:
+                r = self.result
+                options = (
+                    PrecisionOptions.from_spec(r.master.spec) if r.master else self.prompt_precision
+                )
+                self.push_screen(
+                    Importer("", s.model_copy(), image=r.image, options=options),
+                    self.converted_source,
+                )
+            elif arg == "current":
+                self.message("Generate or reopen an artwork with a retained image first")
+            else:
+                raise ValueError("Use /precision or /precision current")
         elif cmd == "image":
             self.invalidate_resize()
             self.push_screen(Importer(arg, s.model_copy()), self.imported)
@@ -1197,6 +1267,7 @@ class StudioApp(App):
                     seed=secrets.randbits(32) if fresh else r.seed,
                     fresh=fresh,
                     retained=r.plan,
+                    spec=PrecisionOptions.from_spec(r.master.spec) if r.master else None,
                 )
             elif cmd == "regenerate":
                 self.rerender()

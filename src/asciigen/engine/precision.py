@@ -4,7 +4,7 @@ from dataclasses import dataclass
 from functools import lru_cache
 from math import sqrt
 from pathlib import Path
-from typing import Literal
+from typing import Annotated, Literal
 
 import numpy as np
 import psutil
@@ -48,6 +48,38 @@ class Spec(BaseModel):
     @property
     def estimate(self):
         return f"{self.width}×{self.height} cells · {self.width * self.height * 7 / 2**20:.2f} MiB master"
+
+
+class PrecisionOptions(BaseModel):
+    """Rendering choices that can be selected before the RGB source exists."""
+
+    model_config = ConfigDict(frozen=True)
+    mode: Literal["rgb", "gray"] = "rgb"
+    style: Literal["ascii", "photographic"] = "ascii"
+    background: Literal["black", "neutral"] = "black"
+    resolution: Literal["auto", "maximum"] | Annotated[int, Field(ge=1, le=MAX_AXIS)] = "auto"
+    ink_revision: Literal[1, 2] = 2
+
+    @classmethod
+    def from_spec(cls, spec):
+        return cls(
+            mode=spec.mode,
+            style=spec.style,
+            background=spec.background,
+            resolution=spec.width,
+            ink_revision=spec.ink_revision,
+        )
+
+    def grid(self, image, settings):
+        return dimensions(
+            image,
+            settings,
+            self.mode,
+            self.resolution,
+            style=self.style,
+            background=self.background,
+            ink_revision=self.ink_revision,
+        )
 
 
 def dimensions(

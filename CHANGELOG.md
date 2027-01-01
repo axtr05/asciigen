@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.8.0.dev0 · Stage 11A
+
+- Added precision RGB and grayscale prompt generation with Black, Neutral and Photographic styles.
+- Added reusable prompt settings and conversion of a retained source without AI inference. Classic remains the default.
+
 ## v0.7.0
 
 - Import local images at automatic, maximum or custom character resolution. Match RGB or grayscale strokes on a black or neutral background, or choose the hybrid Photographic visualization.
