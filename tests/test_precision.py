@@ -304,3 +304,56 @@ def test_exact_square_raster_despite_row_rounding(settings):
     assert canvas_size(spec, "") == (310, 310)
     grid = convert(im, settings, spec)
     assert raster(grid, settings).size == (310, 310)
+
+
+def test_revised_ink_and_native_export(settings, tmp_path):
+    from asciigen.engine.grid_export import artwork_size, export_notice, font_masks
+
+    im = Image.new("RGB", (96, 96), (95, 60, 42))
+    spec = dimensions(im, settings, "rgb", 48)
+    assert spec.ink_revision == 2
+    grid = convert(im, settings, spec)
+    baseline = convert(im, settings, spec.model_copy(update={"ink_revision": 1}))
+    assert not grid.data[:, :, 4:].any()
+    ablated = grid.data.copy()
+    ablated[:, :, 0] = 32
+    assert raster(Grid(spec, ablated), settings, "125x125").getbbox() is None
+    assert raster(grid, settings, "120x120").convert("L").resize((1, 1)).getpixel((0, 0)) > (
+        raster(baseline, settings, "120x120").convert("L").resize((1, 1)).getpixel((0, 0))
+    )
+
+    _, cell_height, cell_width = font_masks(spec, settings).shape
+    size = canvas_size(spec, "native", settings)
+    assert size[0] == size[1]
+    assert size[0] >= spec.width * cell_width and size[1] >= spec.height * cell_height
+    output = export(tmp_path / "native.png", grid, settings, "native")
+    with Image.open(output) as saved:
+        assert saved.size == size
+        saved.verify()
+    large = dimensions(im, settings, "rgb", "maximum")
+    assert "fine glyphs may merge" in export_notice(large, settings, "png", "8k")
+    assert "no-wrap viewer" in export_notice(large, settings, "ansi")
+    assert artwork_size(large, 7680, 4320) == (4320, 4320)
+    with pytest.raises(ValueError, match="Native PNG needs"):
+        canvas_size(large, "native", settings)
+
+
+def test_09b_ascii_metadata_preserves_matching_and_cache(tmp_path, settings):
+    from asciigen.engine.precision import Spec, fitted
+
+    image = demo()
+    spec = dimensions(image, settings, "rgb", 120)
+    old_spec = Spec.model_validate(spec.model_dump(exclude={"ink_revision"}))
+    studio = Studio(settings, store.Store(tmp_path))
+    original = studio.precision(image, old_spec, Control(), lambda _: None)
+    revised = studio.precision(image, spec, Control(), lambda _: None)
+    assert old_spec.ink_revision == 1
+    assert old_spec.style == spec.style == "ascii"
+    assert original.art_key != revised.art_key and original.image_key == revised.image_key
+    assert not np.array_equal(original.master.data, revised.master.data)
+    studio.remember(original)
+    restored = studio.restore(original.history_id)
+    assert restored.master.spec.ink_revision == 1
+    assert np.array_equal(restored.master.data, original.master.data)
+    preview = fitted(image, settings, restored.master, (40, 24), lambda: None)
+    assert preview.spec.ink_revision == 1

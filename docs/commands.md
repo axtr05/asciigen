@@ -164,7 +164,7 @@ Use `/image`, `/image ./photo.jpg` or `/image "my photos/city at night.png"`. Th
 Use ↑/↓ for Color, Style or Resolution. Use ←/→ to change the selection. RGB Color and Grayscale are available in both styles.
 
 - **ASCII** (default) uses colored strokes on solid black. The matcher uses the font's ink coverage and stroke direction. Bold glyphs increase brightness where the font supports them. Relative brightness and line spacing vary by terminal.
-- **Photographic** uses the original two-color matcher. It sets the background of each character independently, preserving more of the source brightness. Existing precision history without a style field reopens as Photographic. Reimport the source to choose a different style.
+- **Photographic** is colored-cell ANSI rendering. It uses independent character and cell background colors to reproduce the source. The image remains recognizable in those backgrounds alone. Existing precision history without a style field reopens as Photographic. Reimport the source to choose a different style or use the revised ASCII matcher. Previously cached ASCII masters retain their renderer.
 
 Both emit printable ASCII. Use a truecolor terminal and a matching monospace font. Enter accepts the displayed dimensions. Esc leaves the chooser or cancels active conversion between strips.
 
@@ -184,20 +184,30 @@ F3 and `/back` reopen cached work. A private copy of the decoded source and the 
 | --- | --- |
 | Ctrl+Y or `/copy` | Copy master characters without color. Large grids can exceed terminal clipboard limits |
 | Ctrl+S, `/save`, `/save txt`, `/save original`, `/save max` | Save the full master as plain TXT. The classic 480-column rule applies only to classic work |
-| `/save ansi` or `/save ans` | Save foreground and background RGB control sequences plus ASCII, reset at each line |
+| `/save ansi` or `/save ans` | Save the full grid and 24-bit ANSI foreground colors. ASCII uses a uniform black background. Photographic preserves each cell background. |
 | `/save png` | Rasterize the glyphs with the configured font. Default targets 10 pixels per column, bounded to 7680 per side and 40 MP |
 | `/save png 1080p`, `/save png 4k`, `/save png 8k`, `/save png 2400x3000` | Center on a black canvas at 1920×1080, 3840×2160, 7680×4320 or custom dimensions. Custom sizes allow 40 MP and 16384 per side |
+| `/save png native` | Keep at least the configured font atlas pixel width and height per character, with source proportions. Up to 100 MP and 16384 pixels per side, subject to memory and disk space. |
 | `/save html`, `/save svg` | Escaped, individually styled text. Browser fonts vary. Limited to 1 million cells |
 
-Interactive saves create unique files under `outputs/`. Esc cancels at the next export checkpoint. PNG compression may take time. A 3840-column grid on a 3840-pixel canvas has at most one horizontal pixel per glyph. Choose fewer columns or scalable text if you want to inspect individual strokes. The ANSI file retains the full character grid at any size.
+Interactive saves create unique files under `outputs/`. Esc cancels at the next export checkpoint. PNG compression may take time. The PNG export status reports pixels per column and warns below six. Reduced PNG exports of new ASCII masters average linear light to preserve readability at small sizes. Native PNG preserves the font atlas detail, with small proportion corrections when cell and source ratios differ.
+
+### Viewing precision exports
+
+- **TXT** contains printable ASCII and row breaks. Turn off word wrap and use a monospace font. It carries no color data.
+- **ANSI** contains the same characters with terminal color instructions. An ordinary editor will show uncolored text or visible escape codes. On Linux, use `less -RS -- artwork.ansi` in a truecolor terminal and pan with the arrows. On Windows, use PowerShell 7 in Windows Terminal and run `Get-Content -LiteralPath .\artwork.ansi` for an ANSI preview. For no-wrap panning there, use `less -RS` from WSL, or reopen the artwork in the studio with F11 and F8. Use local and trusted ANSI files.
+- **PNG** works in standard image viewers. Raster size is measured in pixels and grid size in characters. For example, a square 3840-column grid inside an 8K canvas has about 1.13 horizontal pixels per glyph because the square is limited by the 4320-pixel height. Native mode rejects exports that exceed its limits and reports the requested dimensions. Try 480 columns with native PNG for close inspection. Use 4K or 8K for an overview of very large grids.
+- **SVG and HTML** contain styled text. Use the browser to zoom and pan. Its monospace font may differ from the configured terminal font.
+
+For a very large master, use F11 and Full to pan without loading the whole grid into a viewer. TXT and ANSI preserve every column. Large ANSI files can take time to display.
 
 ### Command line
 
 ```bash
 asciigen --offline --image "photo.jpg" --precision rgb --style photographic --tui
 asciigen --offline --image "photo.jpg" --precision gray --columns 240 --output fine.svg
-asciigen --offline --image "photo.jpg" --precision rgb --columns 480 --output photo.png --pixels 8k
+asciigen --offline --image "photo.jpg" --precision rgb --columns 480 --output photo.png --pixels native
 asciigen --offline --image "photo.jpg" --precision rgb --maximum --cuda-search --output large.ansi
 ```
 
-Use `--precision rgb` or `--precision gray` with `--image PATH`. Select `--style ascii` (default) or `--style photographic`. Choose either `--maximum` or `--columns N` to override Automatic. `--tui` opens the studio and records history. `--full` starts on the full grid. Without the TUI, `--output FILE` creates a new file by extension (txt, ans, ansi, png, svg, html). Existing files are refused. Only PNG accepts `--pixels 1080p|4k|8k|WIDTHxHEIGHT`. With no output file, direct conversion writes ANSI to stdout, fitted to an interactive terminal unless a width, Maximum or `--full` is requested. Direct conversion bypasses studio history. Use `--cuda-search` only with direct conversion and an installed CUDA-enabled PyTorch. Omit it for CPU. No model provisioning is needed.
+Use `--precision rgb` or `--precision gray` with `--image PATH`. Select `--style ascii` (default) or `--style photographic`. Choose either `--maximum` or `--columns N` to override Automatic. `--tui` opens the studio and records history. `--full` starts on the full grid. Without the TUI, `--output FILE` creates a new file by extension (txt, ans, ansi, png, svg, html). Existing files are refused. Only PNG accepts `--pixels native|1080p|4k|8k|WIDTHxHEIGHT`. With no output file, direct conversion writes ANSI to stdout, fitted to an interactive terminal unless a width, Maximum or `--full` is requested. Direct conversion bypasses studio history. Use `--cuda-search` only with direct conversion and an installed CUDA-enabled PyTorch. Omit it for CPU. No model provisioning is needed.

@@ -27,6 +27,7 @@ from asciigen.engine.animation import (
     typography,
 )
 from asciigen.engine.evaluate import ANSI, select_render
+from asciigen.engine.grid_export import export_notice
 from asciigen.engine.precision import convert as convert_grid
 from asciigen.engine.precision import dimensions as precision_dimensions
 from asciigen.engine.render import font_file, ratio
@@ -763,14 +764,16 @@ class StudioApp(App):
     def export_precision(self, arg):
         parts = arg.lower().split()
         if len(parts) > 2:
-            raise ValueError("Use /save png [1080p|4k|8k|WxH]")
+            raise ValueError("Use /save png [native|1080p|4k|8k|WxH]")
         fmt = parts[0] if parts else "txt"
         if fmt in {"max", "original"} and len(parts) == 1:
             fmt = "txt"
+        pixels = parts[1] if len(parts) > 1 else ""
+        notice = export_notice(self.result.master.spec, self.result.settings, fmt, pixels)
         self.busy = True
         self.control = Control()
-        self.status("Exporting master · Esc cancel")
-        self.run_worker(self.write_master(self.result, fmt, parts[1] if len(parts) > 1 else ""))
+        self.status(f"Exporting · {notice}" if notice else "Exporting master · Esc cancel")
+        self.run_worker(self.write_master(self.result, fmt, pixels))
 
     async def write_master(self, result, fmt, pixels):
         try:

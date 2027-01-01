@@ -16,6 +16,16 @@ from asciigen.engine.quality import PRINTABLE
 
 SIZES = {"1080p": (1920, 1080), "4k": (3840, 2160), "8k": (7680, 4320)}
 FORMATS = {"txt", "ans", "ansi", "png", "svg", "html"}
+NATIVE_MAX_PIXELS = 100_000_000
+NATIVE_MAX_SIDE = 16384
+SRGB = np.arange(256, dtype=np.float32) / 255
+LINEAR = np.where(SRGB <= 0.04045, SRGB / 12.92, ((SRGB + 0.055) / 1.055) ** 2.4)
+
+
+def encode_srgb(values):
+    values = np.clip(values, 0, 1)
+    encoded = np.where(values <= 0.0031308, values * 12.92, 1.055 * values ** (1 / 2.4) - 0.055)
+    return np.rint(255 * encoded).astype(np.uint8)
 
 
 def pixel_ratio(spec):
@@ -24,7 +34,22 @@ def pixel_ratio(spec):
     return spec.source_aspect or spec.width * spec.aspect / spec.height
 
 
-def canvas_size(spec, pixels):
+def font_masks(spec, settings):
+    return atlas(PRINTABLE, grid_font(settings, spec.style), settings.font_px)
+
+
+def canvas_size(spec, pixels, settings=None):
+    if pixels.lower() == "native":
+        _, cell_height, cell_width = font_masks(spec, settings).shape
+        aspect = pixel_ratio(spec)
+        width = max(spec.width * cell_width, math.ceil(spec.height * cell_height * aspect))
+        height = math.ceil(width / aspect)
+        if width * height > NATIVE_MAX_PIXELS or max(width, height) > NATIVE_MAX_SIDE:
+            raise ValueError(
+                f"Native PNG needs {width}×{height} pixels. "
+                "Limit is 100 MP and 16384 per side. Use fewer columns, 8k or ANSI."
+            )
+        return width, height
     if not pixels:
         ratio = pixel_ratio(spec)
         width = min(10 * spec.width, 7680, 7680 * ratio, math.sqrt(39_900_000 * ratio))
@@ -35,32 +60,65 @@ def canvas_size(spec, pixels):
         w, h = map(int, pixels.lower().split("x"))
         if w * h <= 40_000_000 and max(w, h) <= 16384:
             return w, h
-    raise ValueError("Use 1080p, 4k, 8k or WIDTHxHEIGHT up to 40 MP and 16384 per side")
+    raise ValueError("Use native, 1080p, 4k, 8k or WIDTHxHEIGHT up to 40 MP and 16384 per side")
+
+
+def artwork_size(spec, width, height):
+    aspect = pixel_ratio(spec)
+    return max(1, round(min(width, height * aspect))), max(1, round(min(height, width / aspect)))
+
+
+def export_notice(spec, settings, fmt, pixels=""):
+    if fmt == "png":
+        width, height = canvas_size(spec, pixels, settings)
+        art_width, _ = artwork_size(spec, width, height)
+        pitch = art_width / spec.width
+        message = f"PNG {width}×{height} · {pitch:.1f} px per column"
+        return message + (" · fine glyphs may merge" if pitch < 6 else "")
+    if fmt in {"txt", "ans", "ansi"} and spec.width >= 960:
+        return f"{spec.width} columns · full grid · use a no-wrap viewer"
+    return ""
 
 
 def raster(grid, settings, pixels="", check=lambda: None):
     spec = grid.spec
     w, h = spec.size
-    width, height = canvas_size(spec, pixels)
+    width, height = canvas_size(spec, pixels, settings)
     if width * height * 8 + 128 * 2**20 > psutil.virtual_memory().available // 2:
         raise ValueError("Insufficient RAM for PNG. Choose a smaller canvas.")
-    ratio = pixel_ratio(spec)
-    rw, rh = max(1, round(min(width, height * ratio))), max(1, round(min(height, width / ratio)))
+    rw, rh = artwork_size(spec, width, height)
     result = Image.new("RGB", (width, height))
-    masks = atlas(PRINTABLE, grid_font(settings, spec.style), settings.font_px)
+    masks = font_masks(spec, settings)
     _, ch, cw = masks.shape
+    # Average emitted light for reduced exports of the revised stroke style.
+    # Preserve the older composition for Photographic and existing masters.
+    linear = spec.style == "ascii" and spec.ink_revision == 2 and (rw < w * cw or rh < h * ch)
     # Prefilter the real alpha tiles once when several strokes occupy a pixel.
     # This bounds the native intermediate even on very small custom canvases.
     tw, th = min(cw, max(1, math.ceil(3 * rw / w))), min(ch, max(1, math.ceil(3 * rh / h)))
     if (tw, th) != (cw, ch):
-        masks = np.stack(
-            [
-                np.asarray(Image.fromarray(tile).resize((tw, th), Image.Resampling.LANCZOS))
-                for tile in masks
-            ]
-        )
+        if linear:
+            masks = np.stack(
+                [
+                    encode_srgb(
+                        np.asarray(
+                            Image.fromarray(LINEAR[tile]).resize((tw, th), Image.Resampling.BOX)
+                        )
+                    )
+                    for tile in masks
+                ]
+            )
+        else:
+            masks = np.stack(
+                [
+                    np.asarray(Image.fromarray(tile).resize((tw, th), Image.Resampling.LANCZOS))
+                    for tile in masks
+                ]
+            )
         cw, ch = tw, th
-    if w * cw * ch * (math.ceil(h / rh) + 1) > 18_000_000:
+    # A bilinear filter needs adjacent glyph rows at strip boundaries.
+    overlap = math.ceil(max(1 / ch, h / rh)) if linear else 0
+    if w * cw * ch * (math.ceil(h / rh) + 1 + 2 * overlap) > 18_000_000:
         raise ValueError("Excessive strip memory. Choose a less extreme PNG aspect ratio.")
     # Sample consecutive native glyph strips at continuous output coordinates.
     # Each strip contains complete input rows, including fractional end cells.
@@ -68,7 +126,14 @@ def raster(grid, settings, pixels="", check=lambda: None):
     for y in range(0, rh, step):
         check()
         end = min(y + step, rh)
-        top, bottom = y * h // rh, (end * h + rh - 1) // rh
+        top = max(0, y * h // rh - overlap)
+        bottom = min(h, (end * h + rh - 1) // rh + overlap)
+        box = (
+            0,
+            (y * h / rh - top) * ch,
+            w * cw,
+            min((bottom - top) * ch, (end * h / rh - top) * ch),
+        )
         rows = grid.data[top:bottom]
         alpha = masks[rows[:, :, 0] - 32].astype("uint16")
         planes = []
@@ -78,20 +143,20 @@ def raster(grid, settings, pixels="", check=lambda: None):
                 + (255 - alpha) * rows[:, :, 4 + c, None, None]
                 + 127
             ) // 255
-            planes.append(
-                Image.fromarray(values.transpose(0, 2, 1, 3).reshape(-1, w * cw).astype("uint8"))
+            plane = values.transpose(0, 2, 1, 3).reshape(-1, w * cw).astype("uint8")
+            if linear:
+                reduced = Image.fromarray(LINEAR[plane]).resize(
+                    (rw, end - y), Image.Resampling.BILINEAR, box=box
+                )
+                plane = encode_srgb(np.asarray(reduced))
+            planes.append(Image.fromarray(plane))
+        part = Image.merge("RGB", planes)
+        if not linear:
+            part = part.resize(
+                (rw, end - y),
+                Image.Resampling.BOX if rw <= w * cw else Image.Resampling.BICUBIC,
+                box=box,
             )
-        box = (
-            0,
-            (y * h / rh - top) * ch,
-            w * cw,
-            min((bottom - top) * ch, (end * h / rh - top) * ch),
-        )
-        part = Image.merge("RGB", planes).resize(
-            (rw, end - y),
-            Image.Resampling.BOX if rw <= w * cw else Image.Resampling.BICUBIC,
-            box=box,
-        )
         result.paste(part, ((width - rw) // 2, (height - rh) // 2 + y))
     return result
 
@@ -108,6 +173,12 @@ def lines(grid, fmt):
     for y, row in enumerate(grid.data):
         if fmt == "txt":
             yield row[:, 0].tobytes().decode("ascii") + "\n"
+        elif fmt in {"ans", "ansi"} and bold and grid.spec.ink_revision == 2:
+            yield (
+                "\033[1;48;2;0;0;0m"
+                + "".join(f"\033[38;2;{r};{g};{b}m{chr(c)}" for c, r, g, b in row[:, :4].tolist())
+                + "\033[0m\n"
+            )
         elif fmt in {"ans", "ansi"}:
             yield (
                 ("\033[1m" if bold else "")
@@ -139,13 +210,13 @@ def export(path, grid, settings, pixels="", check=lambda: None):
     path = Path(path).expanduser()
     fmt = path.suffix.lower()[1:]
     if fmt not in FORMATS or (pixels and fmt != "png"):
-        raise ValueError("Choose txt, ansi, png [1080p|4k|8k|WxH], html or svg")
+        raise ValueError("Choose txt, ansi, png [native|1080p|4k|8k|WxH], html or svg")
     w, h = grid.spec.size
     if fmt in {"html", "svg"} and w * h > 1_000_000:
         raise ValueError("Browser export limited to 1M cells. Use PNG or fewer columns.")
     estimate = w * h * {"txt": 2, "svg": 240, "html": 80}.get(fmt, 48)
     if fmt == "png":
-        pw, ph = canvas_size(grid.spec, pixels)
+        pw, ph = canvas_size(grid.spec, pixels, settings)
         estimate = pw * ph * 4 + 2**20
     if estimate > shutil.disk_usage(path.parent).free:
         raise ValueError("Insufficient free space for export")

@@ -127,7 +127,7 @@ def main(argv=None):
         help="precision stroke-only ASCII (default) or two-color photographic cells",
     )
     p.add_argument("--output", type=Path, help="precision output file (.txt .ansi .png .svg .html)")
-    p.add_argument("--pixels", help="PNG canvas 1080p, 4k, 8k or WIDTHxHEIGHT")
+    p.add_argument("--pixels", help="PNG canvas native, 1080p, 4k, 8k or WIDTHxHEIGHT")
     p.add_argument("--cuda-search", action="store_true", help="opt into CUDA for CLI glyph search")
     p.add_argument("--seed", type=int)
     p.add_argument("--full", action="store_true", help="emit full preset dimensions")
@@ -173,7 +173,7 @@ def main(argv=None):
         ):
             raise ValueError("Enter a printable single-line prompt")
         if a.precision:
-            from asciigen.engine.grid_export import export, lines
+            from asciigen.engine.grid_export import export, export_notice, lines
             from asciigen.engine.precision import convert, cuda_search, dimensions, nearest
 
             width = "maximum" if a.maximum else a.columns if a.columns is not None else "auto"
@@ -186,6 +186,12 @@ def main(argv=None):
             spec = dimensions(im, s, a.precision, width, bounds, style=a.style or "ascii")
             log_status(spec.estimate)
             if not a.tui:
+                fmt = a.output.suffix.lower()[1:] if a.output else "ansi"
+                if a.pixels and fmt != "png":
+                    raise ValueError("--pixels requires PNG output")
+                notice = export_notice(spec, s, fmt, a.pixels or "")
+                if notice:
+                    log_status(notice)
                 grid = convert(im, s, spec, search=cuda_search if a.cuda_search else nearest)
                 if a.output:
                     log_status(str(export(a.output, grid, s, a.pixels or "")))

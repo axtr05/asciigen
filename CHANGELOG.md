@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.7.0.dev2 · Local development
+
+- Refined precision ASCII midtones and reduced repeating row texture using measured glyph coverage and stroke profiles. Existing cached masters keep their renderer.
+- Added native glyph-resolution PNG export, linear-light reduction for revised ASCII PNGs and size guidance for large exports.
+
 ## 0.7.0.dev1 · Local development
 
 - Precision imports default to colored or grayscale ASCII strokes on black. Photographic remains available for two-color matching. Earlier masters retain their style.
