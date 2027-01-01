@@ -904,6 +904,7 @@ class StudioApp(App):
                     bounds=bounds,
                     style=r.master.spec.style,
                     ink_revision=r.master.spec.ink_revision,
+                    background=r.master.spec.background,
                 )
                 if spec.size != r.master.spec.size:
                     preview = self.previews.get(spec.size) if self.preview_owner is r else None
@@ -1094,6 +1095,7 @@ class StudioApp(App):
                 width,
                 style=r.master.spec.style,
                 ink_revision=r.master.spec.ink_revision,
+                background=r.master.spec.background,
             )
             self.start("Local image", r.image, spec=spec)
             return

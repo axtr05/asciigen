@@ -357,3 +357,33 @@ def test_09b_ascii_metadata_preserves_matching_and_cache(tmp_path, settings):
     assert np.array_equal(restored.master.data, original.master.data)
     preview = fitted(image, settings, restored.master, (40, 24), lambda: None)
     assert preview.spec.ink_revision == 1
+
+
+@pytest.mark.parametrize("mode", ["rgb", "gray"])
+def test_neutral_strokes_preserve_uniform_background_and_history(mode, settings, tmp_path):
+    from asciigen.engine.grid_export import lines
+    from asciigen.engine.precision import NEUTRAL_BACKGROUND, fitted
+
+    im = demo()
+    spec = dimensions(im, settings, mode, 96, background="neutral")
+    studio = Studio(settings, store.Store(tmp_path))
+    result = studio.precision(im, spec, Control(), lambda _: None)
+    grid = result.master
+    assert grid.text().isascii()
+    assert np.all(grid.data[:, :, 4:] == NEUTRAL_BACKGROUND)
+    data = grid.data.copy()
+    data[:, :, 0] = 32
+    for size in ("native", "200x100"):
+        blank = raster(Grid(spec, data), settings, size)
+        assert blank.getextrema() == ((NEUTRAL_BACKGROUND, NEUTRAL_BACKGROUND),) * 3
+    ansi = "".join(lines(grid, "ansi"))
+    assert set(re.findall(r"48;2;([\d;]+)m", ansi)) == {"128;128;128"}
+    assert re.sub(r"\x1b\[[0-9;]+m", "", ansi) == grid.text() + "\n"
+    if mode == "gray":
+        assert np.all(grid.data[:, :, 1:2] == grid.data[:, :, 2:4])
+    studio.remember(result)
+    restored = studio.restore(result.history_id)
+    assert restored.master.spec.background == "neutral"
+    assert (
+        fitted(im, settings, restored.master, (55, 24), lambda: None).spec.background == "neutral"
+    )

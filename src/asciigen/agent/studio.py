@@ -163,9 +163,15 @@ class Studio:
         ak = key(
             "precision-v4" if spec.ink_revision == 2 else "precision-v3",
             ik,
-            spec.model_dump(exclude={"ink_revision"})
-            if spec.ink_revision == 1
-            else spec.model_dump(),
+            spec.model_dump(
+                exclude=(
+                    {"ink_revision", "background"}
+                    if spec.ink_revision == 1
+                    else {"background"}
+                    if spec.background == "black"
+                    else set()
+                )
+            ),
             grid_font(self.s, spec.style),
             self.s.font_px,
         )
@@ -181,8 +187,9 @@ class Studio:
         if not hit:
             self.store.put(ak, grid.data.tobytes())
         control.check()
+        label = "ASCII Neutral" if spec.background == "neutral" else spec.style.title()
         return Result(
-            f"Image · {spec.mode.upper()} · {spec.style.title()} · {spec.width}×{spec.height}",
+            f"Image · {spec.mode.upper()} · {label} · {spec.width}×{spec.height}",
             0,
             grid.text(),
             image,

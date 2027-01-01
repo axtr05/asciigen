@@ -25,7 +25,7 @@ class Importer(ModalScreen):
         self.image = None
         self.field = 0
         self.mode = 0
-        self.photo = False
+        self.style = 0
         self.resolution = 0
         self.columns = ""
         self.spec = None
@@ -70,7 +70,7 @@ class Importer(ModalScreen):
         for i, (label, value) in enumerate(
             (
                 ("Color", ("RGB Color", "Grayscale")[self.mode]),
-                ("Style", "Photographic" if self.photo else "ASCII"),
+                ("Style", ("ASCII · Black", "Photographic", "ASCII · Neutral")[self.style]),
                 ("Resolution", selection),
             )
         ):
@@ -82,8 +82,8 @@ class Importer(ModalScreen):
             "\n"
             + (
                 "Ink and background colors preserve photographic tones."
-                if self.photo
-                else "Colored strokes form the image on a uniform black canvas."
+                if self.style == 1
+                else "Colored strokes form the image on a uniform canvas."
             ),
             "#aba7bc",
         )
@@ -97,7 +97,8 @@ class Importer(ModalScreen):
                     self.settings,
                     ("rgb", "gray")[self.mode],
                     ("auto", "maximum", self.columns)[self.resolution],
-                    style="photographic" if self.photo else "ascii",
+                    style="photographic" if self.style == 1 else "ascii",
+                    background="neutral" if self.style == 2 else "black",
                 )
                 info = self.spec.estimate
                 if self.spec.width * self.spec.height > 1_000_000:
@@ -125,7 +126,7 @@ class Importer(ModalScreen):
             self.field = (self.field + (1 if key == "down" else -1)) % 3
         elif key in {"left", "right"}:
             if self.field == 1:
-                self.photo = not self.photo
+                self.style = (self.style + (1 if key == "right" else -1)) % 3
             elif self.field == 2:
                 self.resolution = (self.resolution + (1 if key == "right" else -1)) % 3
             else:

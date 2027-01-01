@@ -11,7 +11,7 @@ import psutil
 from PIL import Image
 
 from asciigen.engine.ink import atlas
-from asciigen.engine.precision import grid_font
+from asciigen.engine.precision import NEUTRAL_BACKGROUND, grid_font
 from asciigen.engine.quality import PRINTABLE
 
 SIZES = {"1080p": (1920, 1080), "4k": (3840, 2160), "8k": (7680, 4320)}
@@ -87,17 +87,19 @@ def raster(grid, settings, pixels="", check=lambda: None):
     if width * height * 8 + 128 * 2**20 > psutil.virtual_memory().available // 2:
         raise ValueError("Insufficient RAM for PNG. Choose a smaller canvas.")
     rw, rh = artwork_size(spec, width, height)
-    result = Image.new("RGB", (width, height))
+    background = NEUTRAL_BACKGROUND if spec.background == "neutral" else 0
+    result = Image.new("RGB", (width, height), (background,) * 3)
     masks = font_masks(spec, settings)
     _, ch, cw = masks.shape
     # Average emitted light for reduced exports of the revised stroke style.
     # Preserve the older composition for Photographic and existing masters.
+    neutral = spec.style == "ascii" and spec.background == "neutral"
     linear = spec.style == "ascii" and spec.ink_revision == 2 and (rw < w * cw or rh < h * ch)
     # Prefilter the real alpha tiles once when several strokes occupy a pixel.
     # This bounds the native intermediate even on very small custom canvases.
     tw, th = min(cw, max(1, math.ceil(3 * rw / w))), min(ch, max(1, math.ceil(3 * rh / h)))
     if (tw, th) != (cw, ch):
-        if linear:
+        if linear and not neutral:
             masks = np.stack(
                 [
                     encode_srgb(
@@ -138,6 +140,17 @@ def raster(grid, settings, pixels="", check=lambda: None):
         alpha = masks[rows[:, :, 0] - 32].astype("uint16")
         planes = []
         for c in range(3):
+            if linear and neutral:
+                blend = alpha.astype("f") / 255
+                values = LINEAR[rows[:, :, 1 + c, None, None]] * blend + LINEAR[
+                    NEUTRAL_BACKGROUND
+                ] * (1 - blend)
+                plane = values.transpose(0, 2, 1, 3).reshape(-1, w * cw)
+                reduced = Image.fromarray(plane).resize(
+                    (rw, end - y), Image.Resampling.BILINEAR, box=box
+                )
+                planes.append(Image.fromarray(encode_srgb(np.asarray(reduced))))
+                continue
             values = (
                 alpha * rows[:, :, 1 + c, None, None]
                 + (255 - alpha) * rows[:, :, 4 + c, None, None]
@@ -174,8 +187,9 @@ def lines(grid, fmt):
         if fmt == "txt":
             yield row[:, 0].tobytes().decode("ascii") + "\n"
         elif fmt in {"ans", "ansi"} and bold and grid.spec.ink_revision == 2:
+            bg = NEUTRAL_BACKGROUND if grid.spec.background == "neutral" else 0
             yield (
-                "\033[1;48;2;0;0;0m"
+                f"\033[1;48;2;{bg};{bg};{bg}m"
                 + "".join(f"\033[38;2;{r};{g};{b}m{chr(c)}" for c, r, g, b in row[:, :4].tolist())
                 + "\033[0m\n"
             )

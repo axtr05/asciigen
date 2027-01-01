@@ -17,6 +17,7 @@ from asciigen.engine.render import font_file, ratio
 
 MAX_AXIS = 16384
 MAX_CELLS = 8_000_000
+NEUTRAL_BACKGROUND = 128
 LUMA = np.array([0.2126, 0.7152, 0.0722], dtype="f")
 
 
@@ -26,6 +27,7 @@ class Spec(BaseModel):
     # Absence in a saved 09A context always means the original two-color solver.
     style: Literal["ascii", "photographic"] = "photographic"
     ink_revision: Literal[1, 2] = 1
+    background: Literal["black", "neutral"] = "black"
     source_aspect: float | None = Field(None, gt=0)
     width: int = Field(ge=1, le=MAX_AXIS)
     height: int = Field(ge=1, le=MAX_AXIS)
@@ -33,6 +35,8 @@ class Spec(BaseModel):
 
     @model_validator(mode="after")
     def bounded(self):
+        if self.background == "neutral" and (self.style != "ascii" or self.ink_revision != 2):
+            raise ValueError("Neutral background requires the current ASCII matcher")
         if self.width * self.height > MAX_CELLS:
             raise ValueError("Grid exceeds eight million characters")
         return self
@@ -47,7 +51,15 @@ class Spec(BaseModel):
 
 
 def dimensions(
-    image, settings, mode, resolution="auto", bounds=None, *, style="ascii", ink_revision=2
+    image,
+    settings,
+    mode,
+    resolution="auto",
+    bounds=None,
+    *,
+    style="ascii",
+    ink_revision=2,
+    background="black",
 ):
     aspect = ratio(settings)
     slope = image.height * aspect / image.width
@@ -83,6 +95,7 @@ def dimensions(
         mode=mode,
         style=style,
         ink_revision=ink_revision if style == "ascii" else 1,
+        background=background if style == "ascii" else "black",
         width=width,
         height=height,
         aspect=aspect,
@@ -281,6 +294,35 @@ def bright_ink_match(patches, bank, search, harmonic):
     return cells
 
 
+def neutral_ink_match(patches, bank, search, harmonic):
+    """Fit colored strokes on a single neutral canvas."""
+    vectors, coverage, _ = bank
+    density = coverage / max(1e-6, coverage.max())
+    background = NEUTRAL_BACKGROUND / 255
+    delta = patches.mean(1) / 255 - background
+    luma = np.einsum("npc,c->np", patches, LUMA) / 255
+    extent = np.maximum(delta.max(1) / (1 - background), -delta.min(1) / background)
+    target = extent**0.78
+    desired = np.minimum(1, target + 0.25 * np.sqrt(extent) * (1 - extent))
+    structure = multiscale(luma)
+    # Dark strokes carry the opposite gradient. Mixed RGB signs are
+    # retained when solving the foreground below.
+    structure *= np.where(luma.mean(1, keepdims=True) >= background, 1.0, -1.0)
+    structure /= np.maximum(1, np.linalg.norm(structure, axis=1, keepdims=True))
+    weight = 5 + 4 * desired
+    idx = search(
+        np.column_stack((structure, 2 * weight * desired, weight)),
+        np.column_stack((vectors, density, -(density**2) - 0.08 * harmonic**2)),
+        signed=True,
+    )
+    value = np.minimum(1, target / np.maximum(density[idx], 1e-6))
+    foreground = background + delta * (value / np.maximum(extent, 1e-6))[:, None]
+    cells = np.full((len(idx), 7), NEUTRAL_BACKGROUND, dtype=np.uint8)
+    cells[:, 0] = idx + 33
+    cells[:, 1:4] = np.rint(np.clip(foreground, 0, 1) * 255)
+    return cells
+
+
 def convert(image, settings, spec, check=lambda: None, progress=lambda _: None, search=nearest):
     check()
     width, height = spec.size
@@ -292,6 +334,7 @@ def convert(image, settings, spec, check=lambda: None, progress=lambda _: None, 
         if spec.style == "ascii" and spec.ink_revision == 2
         else None
     )
+    compensated_match = neutral_ink_match if spec.background == "neutral" else bright_ink_match
     data = np.empty((height, width, 7), dtype=np.uint8)
     step = max(1, 8192 // width)
     last = -1
@@ -311,7 +354,7 @@ def convert(image, settings, spec, check=lambda: None, progress=lambda _: None, 
         cells = (
             matcher(patches, bank, search)
             if harmonic is None
-            else bright_ink_match(patches, bank, search, harmonic)
+            else compensated_match(patches, bank, search, harmonic)
         )
         data[y:end] = cells.reshape(-1, width, 7)
         percent = end * 100 // height
@@ -333,6 +376,7 @@ def fitted(image, settings, master, bounds, check):
         bounds=bounds,
         style=master.spec.style,
         ink_revision=master.spec.ink_revision,
+        background=master.spec.background,
     )
     if spec.size == master.spec.size:
         return None
