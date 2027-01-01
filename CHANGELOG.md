@@ -1,26 +1,11 @@
 # Changelog
 
-## 0.7.0.dev3 · Local development
+## v0.7.0
 
-- Added a brighter strict ASCII option with light and dark glyph strokes on a single neutral-gray background. Supports RGB, Grayscale, native PNG and the existing export formats.
-- Documented per-window Alacritty spacing for users who prefer a black canvas.
-
-## 0.7.0.dev2 · Local development
-
-- Refined precision ASCII midtones and reduced repeating row texture using measured glyph coverage and stroke profiles. Existing cached masters keep their renderer.
-- Added native glyph-resolution PNG export, linear-light reduction for revised ASCII PNGs and size guidance for large exports.
-
-## 0.7.0.dev1 · Local development
-
-- Precision imports default to colored or grayscale ASCII strokes on black. Photographic remains available for two-color matching. Earlier masters retain their style.
-- Coalesced resize bursts, clipped terminal rendering to visible cells, cached fitted views and removed animated precision panning. New raster exports retain source proportions independently of grid rounding.
-- History now displays explicit `[*]` selection indicators, a marked count and confirmation IDs.
-
-## 0.7.0.dev0 · Local development
-
-- Added keyboard-driven `/image` and opt-in `--precision rgb|gray` conversion with CPU matching and optional CLI CUDA search.
-- Added independent color masters, fitted previews and TXT, ANSI, glyph PNG, SVG and HTML exports.
-- Preserved the classic renderer and incorporated the public Windows font, locking and clipboard fallbacks.
+- Import local images at automatic, maximum or custom character resolution. Match RGB or grayscale strokes on a black or neutral background, or choose the hybrid Photographic visualization.
+- Inspect large masters with Fit, Full, panning and responsive terminal resizing. Mark, restore and delete history entries with keyboard controls.
+- Export TXT, ANSI, SVG, HTML, native glyph PNG, 4K and 8K. Conversion runs on CPU by default, with optional CLI CUDA glyph search.
+- Existing offline prompt generation, animation and saved artwork remain supported. The accepted Linux build passed 11 of 12 physical checks. Absolute photographic color fidelity in strict ASCII remains limited.
 
 ## v0.6.2
 

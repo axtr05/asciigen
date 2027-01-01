@@ -2,7 +2,7 @@
 
 **An offline, AI-powered terminal artwork studio.**
 
-Describe a scene, watch it take shape in characters, then revise it in conversation. ASCII//GEN converts a locally generated image or your own file into a grid you can scroll, copy and save. Every mark is a text character. The terminal needs no image protocol.
+Describe a scene, watch it take shape in characters, then revise it in conversation. ASCII//GEN converts a locally generated image or your own file into a grid you can scroll, copy and save. The terminal displays styled text without a terminal image protocol.
 
 <!--
 ![Startup](assets/screenshots/startup.png)
@@ -37,7 +37,7 @@ cd asciigen
 
 ### Windows Terminal · PowerShell
 
-**Windows GPU generation and interactive desktop behavior await physical verification.** Use a 64-bit Python installation with the Python launcher.
+**Native Windows GPU inference, terminal behavior and clipboard paste remain unverified for v0.7.0.** Use a 64-bit Python installation with the Python launcher.
 
 ```powershell
 git clone https://github.com/axtr05/asciigen.git
@@ -76,22 +76,58 @@ After setup, use `asciigen --doctor` to inspect the system and `asciigen --offli
 7. **Reopen.** Press **F3**, move with **↑/↓**, then press **Enter** to open an entry.
 8. **Clean up.** In **F3**, press **Space** to toggle marks or **Ctrl+A** to mark all. Press **Ctrl+D** to request deletion of the marked entries or the focused entry. Press **Y** to confirm or **N/Esc** to cancel. Use `/history clear` to request deletion of all entries.
 
-## Convert a local photograph · 0.7.0.dev3
+## Precision image import
 
-Launch `asciigen --offline` and type `/image`. Paste a local path, or enter `/image "photos/blue hour.jpg"` directly. Use ↑ and ↓ to select a setting, ← and → to change it. Try **RGB Color**, **ASCII · Neutral** and **Automatic** first. **Custom** takes a column count. Enter converts and Esc cancels.
-
-**ASCII** builds the image from printable strokes on a uniform background. **ASCII · Neutral** uses dark and light colored strokes around middle gray for a brighter image. **ASCII · Black** keeps the original black canvas. **Photographic** is colored-cell ANSI rendering. It colors both the character and its background, so the cell fills also depict the image.
-
-F11 opens inspection and F8 toggles Fit and the full master. Reduce the terminal font size to see more cells, then pan with the arrow keys. RGB and Grayscale both offer Automatic, Maximum and Custom grid sizes.
-
-Use `/save max` for the full plain TXT grid or `/save ansi` to keep the terminal colors. Ordinary text editors show characters and raw escape sequences as text. For a zoomable color image, use `/save png native` on a 480-column master. For a smaller overview, use `/save png 4k` or `/save png 8k`. SVG and HTML retain styled characters and open in a browser. [Export formats, viewers and limits](docs/commands.md#viewing-precision-exports)
+Open `/image` in the studio and enter a local PNG, JPEG, WebP, BMP, GIF or TIFF path. Choose RGB or Grayscale, a style, and **Automatic**, **Maximum** or **Custom** resolution. Maximum aims for up to 3840 columns and adjusts for aspect ratio and memory. A master can contain up to eight million characters. The renderer works on CPU by default. With CUDA-enabled PyTorch, `--cuda-search` optionally accelerates direct CLI glyph matching.
 
 ```bash
-asciigen --offline --image "photos/blue hour.jpg" --precision rgb --background neutral --columns 480 --tui
-asciigen --offline --image "photos/blue hour.jpg" --precision gray --columns 480 --output print.png --pixels native
+asciigen --offline --image "portrait.png" --precision rgb --background neutral --columns 480 --tui
+asciigen --offline --image "portrait.png" --precision gray --columns 480 --output portrait-native.png --pixels native
 ```
 
-Conversion runs locally on CPU without AI models. Plain `--image` uses the classic renderer. [Precision image commands](docs/commands.md#precision-image-conversion)
+**F8** toggles Fit and Full. Fit recomposes for the current viewport and Full preserves the master grid. **F11** opens inspection with keyboard panning. Resize the window or change font size without changing the master. **F3** opens history, where **Space** marks entries, **Enter** restores one and **Ctrl+D** requests confirmed deletion.
+
+Use `/save max` for the full printable TXT grid and `/save ansi` for color in a truecolor terminal. `/save svg` and `/save html` produce styled text for browsers. `/save png native` preserves the font atlas detail within the native limit of 100 MP and 16,384 pixels per side. `/save png 4k` and `/save png 8k` retain source proportions in fixed-size raster canvases. At very high character counts these PNG sizes show the composition, with fewer pixels available per glyph. [Export commands, limits and viewing instructions](docs/commands.md#viewing-precision-exports)
+
+## Rendering modes
+
+| Style | What depicts the image |
+| --- | --- |
+| **ASCII · Black** | Printable glyphs on a uniform black background. |
+| **ASCII · Neutral** | Printable glyphs on a uniform middle-gray background. Dark and light strokes carry the detail. |
+| **Photographic** | A hybrid ANSI visualization with colored glyphs and image-dependent cell backgrounds. The filled cells also depict the image. |
+
+Genuine ASCII uses printable glyphs exclusively on a uniform background. Each glyph covers part of its cell, and at small font sizes the vacant space blends visually with the strokes. Black reduces apparent brightness. Neutral can improve brightness while reducing saturation or contrast. More character columns can reveal detail without making the image brighter. Photographic reproduces color more closely using colored ANSI cells. The accepted Linux build passed 11 of 12 physical checks. Absolute photographic color fidelity in strict ASCII remains limited.
+
+## Gallery
+
+The slots below specify the images for a future approved gallery. Compare the same source and framing across all six style examples. [Media filenames and approval checklist](assets/screenshots/README.md)
+
+| Style | RGB example | Grayscale example |
+| --- | --- | --- |
+| ASCII Black | Pending · `black-rgb.png` | Pending · `black-gray.png` |
+| ASCII Neutral | Pending · `neutral-rgb.png` | Pending · `neutral-gray.png` |
+| Photographic | Pending · `photographic-rgb.png` | Pending · `photographic-gray.png` |
+
+### AI-generated ASCII artwork
+
+Pending · `ai-ascii.png` · A local prompt rendered as printable glyphs.
+
+### High-resolution ASCII portraits
+
+Pending · `precision-portrait.png` · The full RGB or grayscale portrait at readable scale.
+
+### Individual ASCII characters
+
+Pending · `glyph-detail.png` · A magnified crop showing the printable strokes and spacing.
+
+### Full-terminal workspace
+
+Pending · `terminal-workspace.png` · The complete terminal in inspection mode.
+
+### Native and high-resolution PNG exports
+
+Pending · `native-export.png` and `high-resolution-export.png` · Preview the glyph-level native export alongside a 4K or 8K overview.
 
 ## Try it
 
@@ -148,7 +184,7 @@ Preset width and height can shrink to preserve the source aspect ratio, or to fi
 
 ## Viewing more detail with F8, F11 and terminal zoom
 
-- **F8** toggles fitted and full canvas. Fit shrinks the grid to the available viewport. Full keeps the character canvas scrollable.
+- **F8** toggles fitted and full canvas. Fit shrinks the grid to the available viewport. Full keeps the stored character canvas scrollable. Precision Fit rebuilds from the imported source for the current geometry.
 - **F11** opens inspection, hides the input and focuses the canvas. Use the arrows and Page Up/Page Down to pan. **Esc** leaves inspection when there is no active work. Outside inspection, use **Tab** to focus the canvas for scrolling.
 - **Terminal zoom** changes how many character cells are visible. Try **Ctrl+-** to shrink the font and **Ctrl+0** to reset on Alacritty for Linux or Windows Terminal. Bindings can vary with your terminal settings and keyboard layout. [Alacritty defaults](https://alacritty.org/config-alacritty-bindings.html) · [Windows Terminal font actions](https://learn.microsoft.com/en-us/windows/terminal/customize-settings/actions#adjust-font-size)
 
@@ -163,7 +199,7 @@ Preset width and height can shrink to preserve the source aspect ratio, or to fi
 | `/save original` | Save the initial grid of the current artwork, before viewport refitting |
 | `/save max` | Render the retained image to 480 columns and save it. Use `/save` for typography |
 
-The studio assigns a unique filename in `outputs/` under an editable checkout. A wheel install uses `$XDG_DATA_HOME/asciigen/outputs` or `~/.local/share/asciigen/outputs` by default, under the user's home on either platform. Studio save commands accept only the options in the table. Provide a custom name or location by redirecting CLI output or moving the exported file. The studio shows the save path in its status or conversation log.
+The studio assigns a unique filename in `outputs/` under an editable checkout. A wheel install uses `$XDG_DATA_HOME/asciigen/outputs` or `~/.local/share/asciigen/outputs` by default, under the user's home on either platform. Studio save commands accept only the options in the table. Provide a custom name or location by redirecting CLI output or moving the exported file. The studio shows the save path in its status or conversation log. [Precision master export formats](docs/commands.md#viewing-precision-exports)
 
 ASCII files are plain character grids, including spaces. Interactive monochrome shading colors the terminal cells without changing those characters. Explicit grayscale and color modes save ANSI escape sequences in `.ans` files. Clipboard support depends on the platform and terminal. Use Ctrl+S if clipboard access fails.
 
@@ -227,13 +263,17 @@ The first request used a new process, empty application cache and unloaded plann
 
 Run `asciigen --doctor`. Check `ollama list` for the planner and rerun the appropriate setup for missing weights. Try `/fast` if GPU memory is tight. Use `--image`, `--text` or `--demo` on CPU. For clipboard failures use Ctrl+S. [Installation, offline, Windows, display and export fixes](docs/install.md#troubleshooting)
 
+## Roadmap
+
+Planned work includes high-resolution prompt-to-ASCII generation, prompt-generated RGB and grayscale precision artwork, and prompt-generated Photographic visualization. Other plans include custom character palettes with selection, deselection and addition, video import and animated ASCII rendering, and high-resolution video export with configurable frame rates.
+
 ## License
 
 Original ASCII//GEN software is available under the [MIT license](LICENSE). [Third-party dependencies and model terms](THIRD_PARTY_NOTICES.md) apply separately. [Release history](CHANGELOG.md)
 
 ## Support
 
-[Add your own screenshots or a reveal GIF](assets/screenshots/README.md). The image references above are ready to enable when files are available.
+[Add your own screenshots or a reveal GIF](assets/screenshots/README.md). The comparison gallery lists the filenames to use after review.
 
 [Report a problem](https://github.com/axtr05/asciigen/issues) with a minimal example and your platform details. Remove private prompts, paths and credentials before sharing logs.
 
