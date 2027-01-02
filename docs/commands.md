@@ -176,7 +176,7 @@ A precision prompt uses the same local planner, checkpoint, source resolution, s
 | Change the background to a snowy mountain | Generate a new scene background while retaining the precision rendering choices |
 | Fit to window, show full resolution, inspect artwork | Change only the view or enter full-screen inspection |
 
-`/precision current`, `/columns N` and precision `/rerender` reuse the image without planning or inference. Visual edits, `/variation` and `/regenerate` keep the active generated artwork's precision style. Variation uses a fresh seed. Regenerate repeats the stored prompt and seed with current model settings and can use the source cache.
+`/precision current`, `/columns N` and precision `/rerender` reuse the image without planning or inference. Visual edits, `/variation` and `/regenerate` keep the active generated artwork's precision style. A visual edit carries the previous scene description into a new diffusion run. The model generates the entire source image, so details outside the requested change may shift. Variation uses a fresh seed. Regenerate repeats the stored prompt and seed with current model settings and can use the source cache.
 
 Planning, local model preparation, diffusion and glyph matching appear in the status line as they occur. Precision prompt artwork uses the selected reveal timing on visible cells only. Ctrl+K skips it. Esc cancels, and `/motion off` or `/animation instant` displays the completed artwork immediately. Imports and rendering-only changes display after matching. F8 and F11 inspect the same saved master.
 
@@ -217,11 +217,11 @@ F3 and `/back` reopen cached work. The decoded source and master share the local
 | Ctrl+S, `/save`, `/save txt`, `/save original`, `/save max` | Save the full master as plain TXT. The classic 480-column rule applies only to classic work |
 | `/save ansi` or `/save ans` | Save the full grid and 24-bit ANSI foreground colors. ASCII preserves the selected uniform black or neutral-gray background. Photographic preserves each cell background. |
 | `/save png` | Rasterize the glyphs with the configured font. Default targets 10 pixels per column, bounded to 7680 per side and 40 MP |
-| `/save png 1080p`, `/save png 4k`, `/save png 8k`, `/save png 2400x3000` | Center on a black canvas at 1920×1080, 3840×2160, 7680×4320 or custom dimensions. Custom sizes allow 40 MP and 16384 per side |
+| `/save png 1080p`, `/save png 4k`, `/save png 8k`, `/save png 2400x3000` | Center on a canvas at 1920×1080, 3840×2160, 7680×4320 or custom dimensions. ASCII Neutral uses its uniform gray canvas. Custom sizes allow 40 MP and 16384 per side |
 | `/save png native` | Keep at least the configured font atlas pixel width and height per character, with source proportions. Up to 100 MP and 16384 pixels per side, subject to memory and disk space. |
 | `/save html`, `/save svg` | Escaped, individually styled text. Browser fonts vary. Limited to 1 million cells |
 
-Interactive saves create unique files under `outputs/`. Esc cancels at the next export checkpoint. PNG compression may take time. The PNG export status reports pixels per column and warns below six. Reduced PNG exports of new ASCII masters average linear light to preserve readability at small sizes. Native PNG preserves the font atlas detail, with small proportion corrections when cell and source ratios differ.
+Interactive saves create unique files under `outputs/`. Esc cancels at the next export checkpoint. PNG compression may take time. The PNG notice reports horizontal × vertical pixels per character in the fitted artwork area. It warns of merged glyphs below roughly 6 pixels across or 10 pixels tall per cell. Legibility also depends on stroke shape, contrast and the font. Reduced PNG exports of newer ASCII masters average linear light. Native PNG preserves the font atlas detail, with small proportion corrections when cell and source ratios differ.
 
 ### Tighter rows in Alacritty
 
@@ -235,10 +235,16 @@ alacritty -o font.offset.y=-2 -o font.glyph_offset.y=-1 -e asciigen --offline
 
 - **TXT** contains printable ASCII and row breaks. Turn off word wrap and use a monospace font. It carries no color data.
 - **ANSI** contains the same characters with terminal color instructions. An ordinary editor will show uncolored text or visible escape codes. On Linux, use `less -RS -- artwork.ansi` in a truecolor terminal and pan with the arrows. On Windows, use PowerShell 7 in Windows Terminal and run `Get-Content -LiteralPath .\artwork.ansi` for an ANSI preview. For no-wrap panning there, use `less -RS` from WSL, or reopen the artwork in the studio with F11 and F8. Use local and trusted ANSI files.
-- **PNG** works in standard image viewers. Raster size is measured in pixels and grid size in characters. For example, a square 3840-column grid inside an 8K canvas has about 1.13 horizontal pixels per glyph because the square is limited by the 4320-pixel height. Native mode rejects exports that exceed its limits and reports the requested dimensions. Try 480 columns with native PNG for close inspection. Use 4K or 8K for an overview of very large grids.
+- **PNG** works in standard image viewers. Source pixels are the model or file input, grid columns and rows are printable characters, and PNG pixels sample those glyphs. A square artwork inside 4K is 2160 pixels across, and inside 8K it is 4320 pixels across. The empty sides of those canvases add no detail to the image.
 - **SVG and HTML** contain styled text. Use the browser to zoom and pan. Its monospace font may differ from the configured terminal font.
 
-For a very large master, use F11 and Full to pan without loading the whole grid into a viewer. TXT and ANSI preserve every column. Large ANSI files can take time to display.
+| Square master | 4K pixels per column | 8K pixels per column |
+| --- | ---: | ---: |
+| 480 columns | 4.50 | 9.00 |
+| 1920 columns | 1.125 | 2.25 |
+| 3840 columns | 0.5625 | 1.125 |
+
+At the finest grids, glyph strokes and the gaps between rows blend into individual pixels. Enlarging a reduced PNG can make that horizontal texture more visible. For glyph inspection, make a 480-column version with `/columns 480` and use `/save png native` or SVG within the browser-export limit. Native PNG reports when the full raster would exceed its pixel or dimension limits. To inspect a very large master at its original character resolution, use F11 and Full, or export TXT or ANSI and view it without line wrapping.
 
 ### Command line
 
