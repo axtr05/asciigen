@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.8.0.dev3 · Stage 11D
+
+- Fixed horizontal strip seams in some bicubic PNG exports. The PNG notice now shows horizontal and vertical pixels per character cell and flags tight sampling.
+
 ## 0.8.0.dev2 · Stage 11C
 
 - Added generation presets to the precision prompt chooser and made active choices visible through `/context`.

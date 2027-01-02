@@ -71,10 +71,10 @@ def artwork_size(spec, width, height):
 def export_notice(spec, settings, fmt, pixels=""):
     if fmt == "png":
         width, height = canvas_size(spec, pixels, settings)
-        art_width, _ = artwork_size(spec, width, height)
-        pitch = art_width / spec.width
-        message = f"PNG {width}×{height} · {pitch:.1f} px per column"
-        return message + (" · fine glyphs may merge" if pitch < 6 else "")
+        art_width, art_height = artwork_size(spec, width, height)
+        x_pitch, y_pitch = art_width / spec.width, art_height / spec.height
+        message = f"PNG {width}×{height} · {x_pitch:.1f}×{y_pitch:.1f} px/cell"
+        return message + (" · fine glyphs may merge" if x_pitch < 6 or y_pitch < 10 else "")
     if fmt in {"txt", "ans", "ansi"} and spec.width >= 960:
         return f"{spec.width} columns · full grid · use a no-wrap viewer"
     return ""
@@ -118,8 +118,11 @@ def raster(grid, settings, pixels="", check=lambda: None):
                 ]
             )
         cw, ch = tw, th
-    # A bilinear filter needs adjacent glyph rows at strip boundaries.
-    overlap = math.ceil(max(1 / ch, h / rh)) if linear else 0
+    filter_mode = Image.Resampling.BOX if rw <= w * cw else Image.Resampling.BICUBIC
+    # Interpolating filters need their full support on either side of the
+    # output strip. BOX samples within the selected pixel boundaries.
+    radius = 1 if linear else 2 if filter_mode == Image.Resampling.BICUBIC else 0
+    overlap = math.ceil(radius * max(1 / ch, h / rh))
     if w * cw * ch * (math.ceil(h / rh) + 1 + 2 * overlap) > 18_000_000:
         raise ValueError("Excessive strip memory. Choose a less extreme PNG aspect ratio.")
     # Sample consecutive native glyph strips at continuous output coordinates.
@@ -165,11 +168,7 @@ def raster(grid, settings, pixels="", check=lambda: None):
             planes.append(Image.fromarray(plane))
         part = Image.merge("RGB", planes)
         if not linear:
-            part = part.resize(
-                (rw, end - y),
-                Image.Resampling.BOX if rw <= w * cw else Image.Resampling.BICUBIC,
-                box=box,
-            )
+            part = part.resize((rw, end - y), filter_mode, box=box)
         result.paste(part, ((width - rw) // 2, (height - rh) // 2 + y))
     return result
 

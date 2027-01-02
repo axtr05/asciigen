@@ -347,6 +347,28 @@ def test_exact_square_raster_despite_row_rounding(settings):
     assert raster(grid, settings).size == (310, 310)
 
 
+def test_bicubic_png_strips_match_continuous_filtering(settings, monkeypatch):
+    from asciigen.engine import grid_export
+    from asciigen.engine.precision import Spec
+
+    # Two output strip edges fall within the cubic filter's support of a
+    # source cell boundary. Background-only cells isolate the strip sampler.
+    monkeypatch.setattr(
+        grid_export, "font_masks", lambda *_: np.zeros((95, 22, 10), dtype=np.uint8)
+    )
+    spec = Spec(width=101, height=100, aspect=0.5, source_aspect=1011 / 2201, mode="rgb")
+    cells = np.zeros((100, 101, 7), dtype=np.uint8)
+    cells[:, :, 0] = ord(" ")
+    colors = np.array([[10, 240, 10], [220, 20, 160]], dtype=np.uint8)
+    rows = np.tile(colors, (50, 1))
+    cells[:, :, 4:] = rows[:, None, :]
+    reference = Image.fromarray(np.broadcast_to(rows.repeat(22, axis=0)[:, None], (2200, 1010, 3)))
+    actual = raster(Grid(spec, cells), settings, "1011x2201")
+    expected = reference.resize(actual.size, Image.Resampling.BICUBIC)
+    # Pillow's fractional crop coordinates can differ by one RGB code value.
+    assert np.abs(np.asarray(actual, dtype=np.int16) - np.asarray(expected)).max() <= 1
+
+
 def test_revised_ink_and_native_export(settings, tmp_path):
     from asciigen.engine.grid_export import artwork_size, export_notice, font_masks
 
@@ -372,7 +394,8 @@ def test_revised_ink_and_native_export(settings, tmp_path):
         assert saved.size == size
         saved.verify()
     large = dimensions(im, settings, "rgb", "maximum")
-    assert "fine glyphs may merge" in export_notice(large, settings, "png", "8k")
+    notice = export_notice(large, settings, "png", "8k")
+    assert "1.1×" in notice and "px/cell · fine glyphs may merge" in notice
     assert "no-wrap viewer" in export_notice(large, settings, "ansi")
     assert artwork_size(large, 7680, 4320) == (4320, 4320)
     with pytest.raises(ValueError, match="Native PNG needs"):
