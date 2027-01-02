@@ -60,7 +60,7 @@ New typography uses the configured local font and printable ASCII. Long words wr
 | `/skip` | Finish current reveal |
 | `/regenerate` | Repeat previous prompt and seed |
 | `/variation` | Request an unused seed for the previous image prompt |
-| `/precision` | Choose precision rendering for new visual prompts in this session |
+| `/precision` | Choose precision rendering and the generation preset for new visual prompts in this session |
 | `/precision current` | Render the retained source again with new precision settings |
 | `/classic` | Select Classic for new visual prompts |
 | `/image [PATH]` | [Convert a local photograph](#precision-image-conversion) |
@@ -71,10 +71,10 @@ New typography uses the configured local font and printable ASCII. Long words wr
 | `/text` | Make responsive uppercase ASCII lettering with `/text hello`. Choose `@bold` (default), `@slant`, `@big`, `@small` or `@standard` before the word. |
 | `/history` | Open History. Use `/history ID` to reopen a work or `/history clear` to request deletion of all entries |
 | `/seed 187`, `/seed random` | Set a 32-bit unsigned seed or restore automatic seed selection |
-| `/fit` | Toggle fit versus full canvas |
+| `/fit`, `/fit on`, `/fit off` | Toggle fit versus full canvas or explicitly select either view |
 | `/speed 2` | Reveal speed multiplier from 0 to 8. Use 0 for instant |
 | `/copy` | Copy displayed artwork |
-| `/full` | Toggle full screen |
+| `/full`, `/full on` | Toggle full-screen inspection or explicitly enter it |
 | `/cancel` | Cancel active work |
 
 For example, use `/seed 187`, `/seed random`, `/speed 2`, `/text @small Terminal`, `/history 1`, or `/save max`. Full canvas enables horizontal and vertical scrolling. The live animation dims one row every 800 ms. Both spellings, `/animate` and `/pause`, toggle it. Copy and export read the static character grid.
@@ -162,11 +162,23 @@ For launch paths, terminal zoom, maximum-detail viewing and custom export filena
 
 ## Precision prompt generation
 
-Use `/precision` to configure subsequent visual prompts in the current session. The chooser works like `/image`. Select RGB or Grayscale and choose ASCII Black, ASCII Neutral or Photographic. Pick Automatic, Maximum or Custom, then Enter. Esc keeps the current selection. Use `/classic` to select Classic for new prompts. Typography continues to use the existing text renderer.
+Use `/precision` to configure subsequent visual prompts in the current session. Select RGB or Grayscale, ASCII Black, ASCII Neutral or Photographic, and Automatic, Maximum or Custom. The Generation row selects Configured, Fast, Balanced or Quality. Use ↑/↓ to select a field, ←/→ to change it and Enter to apply. Esc keeps the current choices. Use `/context` to see settings for new prompts and the current artwork. `/classic` selects Classic for new prompts. Typography continues to use the existing text renderer.
 
 A precision prompt uses the same local planner, checkpoint, source resolution, scheduler and seed as a Classic prompt. `/fast` and `/balanced` use 512×512 Turbo, and `/quality` uses 1024×1024 SDXL Base with provisioned local weights. The default configured preset follows TOML. These are model pixel dimensions. Precision resolution sets the independent character grid after generation. Maximum targets 3840 columns and can reduce that width for tall sources or memory limits. Custom can request 480, 960, 1920 or 3840 columns if they fit the current geometry and limits.
 
-Use `/precision current` to change the style, color or resolution of the current or reopened retained source. It skips both planning and inference. `/columns N` adjusts only precision width. Precision `/rerender` reuses the source. Visual edits, `/variation` and `/regenerate` preserve the active generated artwork's precision style. A variation uses a fresh seed. Regenerate repeats the stored prompt and seed with the current model settings and can use the source cache. F8 and F11 inspect and pan the finished master. Precision results appear directly after matching. Classic generation retains the cinematic reveal.
+| Request | Effect |
+| --- | --- |
+| Make it grayscale | Match the retained source in Grayscale at the current width |
+| Switch to Neutral | Change to ASCII Neutral while keeping color mode and width |
+| Render at 1920 columns | Match the retained source at a new character width |
+| Change to Photographic | Render the retained source as hybrid ANSI colored cells |
+| Add a moon behind the dragon | Generate an edited source using the prior visual plan |
+| Change the background to a snowy mountain | Generate a new scene background while retaining the precision rendering choices |
+| Fit to window, show full resolution, inspect artwork | Change only the view or enter full-screen inspection |
+
+`/precision current`, `/columns N` and precision `/rerender` reuse the image without planning or inference. Visual edits, `/variation` and `/regenerate` keep the active generated artwork's precision style. Variation uses a fresh seed. Regenerate repeats the stored prompt and seed with current model settings and can use the source cache.
+
+Planning, local model preparation, diffusion and glyph matching appear in the status line as they occur. Precision prompt artwork uses the selected reveal timing on visible cells only. Ctrl+K skips it. Esc cancels, and `/motion off` or `/animation instant` displays the completed artwork immediately. Imports and rendering-only changes display after matching. F8 and F11 inspect the same saved master.
 
 ```bash
 asciigen --offline --generation balanced --prompt "samurai beneath cherry blossoms" --precision rgb --background neutral --columns 960 --tui
@@ -195,9 +207,9 @@ Both emit printable ASCII. Use a truecolor terminal and a matching monospace fon
 
 Rows follow the source aspect and the measured terminal cell ratio, with configured `cell_ratio` taking precedence and font metrics as fallback. Rounding to whole characters affects very thin images. The cap is 8 million cells and 16384 along either axis. Available RAM can reduce it further. The estimate shows only the packed master at seven bytes per cell. Decoding, conversion, preview, text, cache and exports need additional memory. Increasing width beyond the source does not recover missing details.
 
-F8 switches between Fit and Full. Fit renders the source at the current viewport dimensions and reuses recent previews. It can show more columns than a small master. Full shows the master characters exactly as saved. If the physical cell ratio changes during font scaling, the same fixed grid can look wider or narrower. Return to Fit to restore proportions at the new size. Neither view changes the master or export resolution. PNG uses the original source proportions for new imports. F11 gives the canvas more room. Use arrows and PgUp/PgDn to pan, Esc to return. `/columns 960` requests a new precision master. `/larger` doubles the width. `/rerender` and `/regenerate` reuse the imported source and mode. Classic rendering commands such as `/ascii` and `/ultra` return to the classic pipeline. Precision imports display directly after real conversion progress. Cinematic formation and live effects remain on the classic path.
+F8 switches between Fit and Full. Fit renders the source at the current viewport dimensions and reuses recent previews. It can show more columns than a small master. Full shows the master characters exactly as saved. If the physical cell ratio changes during font scaling, the same fixed grid can look wider or narrower. Return to Fit to restore proportions at the new size. Neither view changes the master or export resolution. PNG uses the original source proportions for new imports. F11 gives the canvas more room. Use arrows and PgUp/PgDn to pan, Esc to return. `/columns 960` requests a new precision master. `/larger` doubles the width. `/rerender` and `/regenerate` reuse the imported source and mode. Classic rendering commands such as `/ascii` and `/ultra` return to the classic pipeline. Precision imports display directly after real conversion progress. Live scanlines remain available on the Classic path.
 
-F3 and `/back` reopen cached work. A private copy of the decoded source and the master share the ordinary local cache budget. Deleting history removes its navigation entry and keeps shared cache files. Eviction can make old entries unavailable. Export important work separately.
+F3 and `/back` reopen cached work. The decoded source and master share the local cache budget. If the source is evicted while a precision master remains cached, you can still view, pan, copy and export it. Fit and rendering changes require a source. Deleting history removes its navigation entry and keeps shared cache files. Export important work separately.
 
 | Precision operation | Result |
 | --- | --- |

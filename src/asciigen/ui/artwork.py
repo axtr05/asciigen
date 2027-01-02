@@ -2,6 +2,7 @@
 
 from functools import lru_cache
 
+import numpy as np
 from rich.color import Color
 from rich.segment import Segment
 from rich.style import Style
@@ -9,6 +10,7 @@ from textual.strip import Strip
 from textual.widgets import Static
 
 from asciigen.engine.ink import atlas
+from asciigen.engine.precision import NEUTRAL_BACKGROUND
 from asciigen.engine.quality import PRINTABLE
 
 
@@ -96,6 +98,7 @@ class TrueColorRow(Strip):
 
 class Artwork(Static):
     precision = None
+    formation: float | None = None
     shift = 0
     shades: dict[str, Segment] | None = None
 
@@ -103,6 +106,16 @@ class Artwork(Static):
         if self.precision is None:
             return super().render_lines(crop)
         data = self.precision.data[crop.y : crop.bottom, crop.x : crop.right]
+        if self.formation is not None:
+            # Use absolute grid positions for stable reveal ordering while
+            # clipping every frame to the same viewport as static artwork.
+            y = np.arange(crop.y, crop.y + data.shape[0])[:, None]
+            x = np.arange(crop.x, crop.x + data.shape[1])
+            threshold = 0.72 * y / max(1, self.precision.spec.height - 1)
+            threshold = threshold + 0.28 * ((5 * x + 3 * y) % 11) / 10
+            data = data.copy()
+            bg = NEUTRAL_BACKGROUND if self.precision.spec.background == "neutral" else 0
+            data[threshold >= self.formation] = (32, 0, 0, 0, bg, bg, bg)
         bold = self.precision.spec.style == "ascii"
         if not self.app.is_headless and self.app.console.color_system == "truecolor":
             return [TrueColorRow(row.tobytes(), bold) for row in data]

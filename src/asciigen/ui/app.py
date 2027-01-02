@@ -52,7 +52,7 @@ BUSY_COMMANDS = {
 COMMANDS = {
     "new": "start a fresh conversation",
     "back": "restore the previous completed artwork",
-    "context": "show the active subject and recent edits",
+    "context": "show prompt settings, active artwork and recent edits",
     "rerender": "render the current source again",
     "larger": "increase the active character width to the next canvas size",
     "columns": "rerender at an exact width within the active renderer’s limits",
@@ -86,7 +86,7 @@ COMMANDS = {
     "skip": "finish current reveal",
     "regenerate": "repeat previous prompt and seed",
     "classic": "use the classic renderer for new prompts",
-    "precision": "choose prompt rendering or use /precision current to reuse a source",
+    "precision": "choose style, color, grid and generation preset · /precision current reuses a source",
     "image": "[local path] · convert an image to RGB or grayscale ASCII",
     "save": "original/max · precision images also support txt, ansi, png [4k], html, svg",
     "stats": "show device and render statistics",
@@ -241,7 +241,7 @@ class StudioApp(App):
 
     def check_device(self):
         self.device_lines = ("Checking local models and GPU…",)
-        self.run_worker(self.device(), group="inventory", exclusive=True)
+        self.run_worker(self.device, group="inventory", exclusive=True)
 
     async def device(self):
         self.device_lines = await asyncio.to_thread(inventory, self.studio.s.model_copy())
@@ -252,6 +252,13 @@ class StudioApp(App):
     def bounds(self):
         v = self.query_one("#viewport").content_size
         return (max(1, v.width), max(1, v.height)) if self.studio.s.fit else None
+
+    def prompt_settings(self):
+        s = self.studio.s
+        renderer = (
+            f"Precision · {self.prompt_precision.label}" if self.prompt_precision else "Classic"
+        )
+        return f"{renderer} · {s.generation.title()}"
 
     def chrome(self):
         s = self.studio.s
@@ -271,9 +278,8 @@ class StudioApp(App):
             card = Text("What shall we draw?\n\n", "bold #e1d5f7")
             mode = s.inference_settings()
             steps = mode.diffusion_steps
-            canvas = f"{s.canvas_width} cols" if s.canvas_width else s.preset
             card.append(
-                f"Offline  ·  {s.generation.title()} ({steps} step{'s' if steps != 1 else ''})  ·  {s.mode.upper()}  ·  {canvas}\n\n",
+                f"Offline  ·  {self.prompt_settings()} ({steps} step{'s' if steps != 1 else ''})\n\n",
                 "#bca5e3",
             )
             card.append(plain_label("\n".join(self.device_lines)), "#b9b6c5")
@@ -328,7 +334,7 @@ class StudioApp(App):
                 else "Esc cancel   Ctrl+K skip reveal   F1 help"
             )
         elif self.result:
-            hint = "F11 inspect   F8 fit/full   F2 chat   F3 history   Ctrl+S save   F1 help"
+            hint = "F11 inspect   F8 fit/full   F3 history   Ctrl+S save   /context   F1 help"
         else:
             hint = "Enter send   F1 help   F2 chat   F3 history   Ctrl+P recall"
         self.query_one("#keys", Static).update(Text(hint))
@@ -349,7 +355,7 @@ class StudioApp(App):
             self.previews.clear()
             self.preview_owner = active if active and active.master else None
         if active and active.master:
-            self.display_fit = self.studio.s.fit
+            self.display_fit = self.studio.s.fit and active.image is not None
             if active.preview and active.preview.data.nbytes <= 2**20:
                 self.previews[active.preview.spec.size] = active.preview
                 if len(self.previews) > 3:
@@ -611,12 +617,14 @@ class StudioApp(App):
                     "Rendering": "Refining ASCII" if s.mode == "ascii" else "Rendering characters",
                     "Validating": "Checking artwork",
                 }
-                if spec:
-                    self.status(message)
+                if message == "Rendering" and spec:
+                    self.status("Matching glyphs")
                 elif message in stages:
                     self.status(stages[message])
                 elif message.startswith("Diffusion ·"):
                     self.status(message.replace("Diffusion", "Generating image"))
+                elif spec:
+                    self.status(message)
 
         try:
             if isinstance(spec, Spec) and not source_key:
@@ -647,7 +655,11 @@ class StudioApp(App):
                 )
             self.query_one("#viewport").scroll_home(animate=False)
             reveal_start = time.perf_counter()
-            if result.master is None and reveal_duration(s) and not self.control.skip.is_set():
+            if (
+                (result.master is None or (result.plan and image is None))
+                and reveal_duration(s)
+                and not self.control.skip.is_set()
+            ):
                 self.revealing = True
                 try:
                     await self.play_reveal(result, s)
@@ -694,7 +706,20 @@ class StudioApp(App):
     async def play_reveal(self, result, s):
         control = self.control
         self.status("Revealing artwork · Ctrl+K to skip")
-        sequence = self.reveals.play(result.art_key, result.image, result.art, s, control)
+        if result.master:
+            canvas = self.query_one(Artwork)
+            canvas.formation = 0.0
+            self.show_art(result.art, result)
+            try:
+                await self.reveal_frames(control, s, canvas=canvas)
+            finally:
+                canvas.formation = None
+                canvas.refresh()
+        else:
+            sequence = self.reveals.play(result.art_key, result.image, result.art, s, control)
+            await self.reveal_frames(control, s, sequence=sequence, result=result)
+
+    async def reveal_frames(self, control, s, *, canvas=None, sequence=None, result=None):
         count = frame_count(s)
         period = reveal_duration(s) / (count - 1)
         start = time.monotonic()
@@ -705,19 +730,26 @@ class StudioApp(App):
             control.check()
             index = min(count - 1, max(index, int((time.monotonic() - start) / period)))
             control.frame_floor = index
-            with control.measure("animation_preparation"):
-                frame = await asyncio.to_thread(next, sequence, None)
-            if frame is None or control.skip.is_set():
-                break
-            control.check()
-            if index == count - 1:
-                # Finish the cache transaction. work() paints the exact final.
-                next(sequence, None)
-                break
-            if frame != last_frame and time.monotonic() - start < reveal_duration(s):
-                self.show_art(frame, result)
+            if canvas is not None:
+                if index == count - 1:
+                    break
+                canvas.formation = index / (count - 1)
+                canvas.refresh()
                 shown += 1
-                last_frame = frame
+            else:
+                with control.measure("animation_preparation"):
+                    frame = await asyncio.to_thread(next, sequence, None)
+                if frame is None or control.skip.is_set():
+                    break
+                control.check()
+                if index == count - 1:
+                    # Finish the cache transaction. work() paints the exact final.
+                    next(sequence, None)
+                    break
+                if frame != last_frame and time.monotonic() - start < reveal_duration(s):
+                    self.show_art(frame, result)
+                    shown += 1
+                    last_frame = frame
             index += 1
             if s.animation == "extended" and s.countdown and count - index in (6, 4, 2):
                 self.status(f"Reveal · {(count - index) // 2}")
@@ -879,7 +911,7 @@ class StudioApp(App):
 
     def start_preview(self):
         if self.pending_geometry is None:
-            self.run_worker(self.resize_art(), group="preview", exclusive=True)
+            self.run_worker(self.resize_art, group="preview", exclusive=True)
 
     async def resize_art(self):
         r = self.result
@@ -900,7 +932,7 @@ class StudioApp(App):
     async def refit(self, r, s, bounds, revision, control):
         if r.master:
             preview = None
-            if bounds:
+            if bounds and r.image is not None:
                 # A later SIGWINCH may already have updated ioctl while Textual
                 # is still composing the previous window. Never mix snapshots.
                 terminal_size = None if self.is_headless else (self.size.width, self.size.height)
@@ -1021,11 +1053,30 @@ class StudioApp(App):
                 " the ASCII" if reply in {"ascii", "rendering", "the ascii"} else " the lighting"
             )
         self.pending_tone = ""
-        decision = resolve_intent(line, bool(r and r.image is not None))
+        master = r.master if r else None
+        decision = resolve_intent(
+            line,
+            bool(r and (r.image is not None or (master and r.plan))),
+            precision=bool(master or (r is None and self.prompt_precision)),
+        )
         if decision.intent in (Intent.CLARIFY, Intent.INVALID):
             if r and reply in {"make it darker", "make it brighter"}:
                 self.pending_tone = "darken" if "darker" in reply else "brighten"
             self.message(decision.argument)
+        elif decision.intent == Intent.PRECISION:
+            options = PrecisionOptions.from_spec(master.spec) if master else PrecisionOptions()
+            if decision.action == "mode":
+                updates = {"mode": decision.argument}
+            else:
+                style = decision.argument
+                updates = {
+                    "style": "photographic" if style == "photographic" else "ascii",
+                    "background": "neutral" if style == "neutral" else "black",
+                    "ink_revision": 2,
+                }
+            self.render_source(options.model_copy(update=updates))
+        elif r is None and self.prompt_precision and decision.action == "columns":
+            self.message("Generate or reopen an artwork with a retained image first")
         elif decision.intent in (Intent.EDIT, Intent.STYLE):
             if not r.plan:
                 self.message("This source has no artistic plan. Describe a new visual scene.")
@@ -1035,9 +1086,7 @@ class StudioApp(App):
                 retained=r.plan,
                 edit=True,
                 seed=r.seed,
-                spec=PrecisionOptions.from_spec(r.master.spec)
-                if r.master
-                else self.prompt_precision,
+                spec=PrecisionOptions.from_spec(master.spec) if master else None,
             )
         elif decision.intent == Intent.VISUAL:
             self.start(line, spec=self.prompt_precision)
@@ -1057,8 +1106,11 @@ class StudioApp(App):
 
     def configured_precision(self, selection):
         if selection:
-            _, self.prompt_precision = selection
-            self.message("Precision selected for new visual prompts · /classic restores Classic")
+            generation, self.prompt_precision = selection
+            if generation != self.studio.s.generation:
+                self.set_generation(generation)
+                self.save_preferences()
+            self.message(f"New prompts · {self.prompt_settings()}")
         self.schedule_resize()
 
     def converted_source(self, selection):
@@ -1069,6 +1121,13 @@ class StudioApp(App):
 
     def render_source(self, spec):
         r = self.result
+        if not r or r.image is None:
+            self.message(
+                "Source image unavailable · the saved master can still be viewed or exported"
+                if r and r.master
+                else "Generate or reopen an artwork with a retained image first"
+            )
+            return
         self.start(
             r.prompt,
             r.image,
@@ -1081,24 +1140,40 @@ class StudioApp(App):
     def reopen(self, result):
         self.result = result
         self.original_art = result.art
-        playback = self.studio.s.model_dump(
-            include={"animation", "motion", "live", "speed", "countdown", "terminal_shading"}
+        session = self.studio.s.model_dump(
+            include={
+                "animation",
+                "motion",
+                "live",
+                "speed",
+                "countdown",
+                "terminal_shading",
+                "generation",
+                "deep",
+                "fit",
+                "seed",
+            }
         )
-        self.studio.s = result.settings.model_copy(update=playback)
+        self.studio.s = result.settings.model_copy(update=session)
         self.query_one("#viewport").scroll_home(animate=False)
-        if result.master and self.studio.s.fit:
+        if result.master and self.studio.s.fit and result.image is not None:
             self.invalidate_resize()
             self.start_preview()
         else:
             self.show_art(result.art)
         self.query_one(Input).placeholder = "❯  Refine this artwork or describe a new subject"
-        self.status(f"Restored #{result.history_id}")
+        self.status(
+            f"Restored #{result.history_id}"
+            + (" · source unavailable" if result.master and result.image is None else "")
+        )
         if not result.master:
             self.schedule_resize()
 
     def rerender(self):
         r = self.result
-        if r:
+        if r and r.master and r.image is None:
+            self.render_source(r.master.spec)
+        elif r:
             self.start(
                 r.prompt,
                 r.image,
@@ -1110,6 +1185,33 @@ class StudioApp(App):
             )
         else:
             self.message("Create or reopen an artwork first.")
+
+    def set_generation(self, generation):
+        self.studio.s.generation = generation
+        if generation == "fast":
+            self.studio.s.deep = False
+        self.check_device()
+
+    def save_preferences(self):
+        self.studio.store.pref(
+            "ui",
+            self.studio.s.model_dump(
+                include={
+                    "fit",
+                    "live",
+                    "generation",
+                    "preset",
+                    "mode",
+                    "quality",
+                    "deep",
+                    "speed",
+                    "animation",
+                    "motion",
+                    "countdown",
+                    "seed",
+                }
+            ),
+        )
 
     async def command(self, cmd, arg):
         s = self.studio.s
@@ -1133,16 +1235,7 @@ class StudioApp(App):
                 width = int(arg)
             elif cmd == "larger":
                 width *= 2
-            spec = precision_dimensions(
-                r.image,
-                s,
-                r.master.spec.mode,
-                width,
-                style=r.master.spec.style,
-                ink_revision=r.master.spec.ink_revision,
-                background=r.master.spec.background,
-            )
-            self.render_source(spec)
+            self.render_source(PrecisionOptions.from_spec(r.master.spec, resolution=width))
             return
         if cmd == "exit":
             self.control.stop.set()
@@ -1151,15 +1244,31 @@ class StudioApp(App):
             self.action_panel("help")
         elif cmd == "copy":
             await self.action_copy()
-        elif cmd in ("cancel", "full", "skip"):
+        elif cmd == "full":
+            if arg not in {"", "on"}:
+                raise ValueError("Use /full or /full on")
+            if not arg or not self.screen.has_class("expanded"):
+                self.action_full()
+        elif cmd in ("cancel", "skip"):
             getattr(self, "action_" + cmd)()
         elif cmd == "context":
             r = self.result
+            self.message(f"New prompts · {self.prompt_settings()}")
             self.message(
-                f"{r.plan.subject if r.plan else r.prompt} · seed {r.seed} · {s.generation} · {s.mode}"
+                f"{r.plan.subject if r.plan else r.prompt} · seed {r.seed}"
+                + (
+                    f" · {r.plan.generation_mode.title()}"
+                    if r.plan and r.plan.generation_mode
+                    else ""
+                )
                 if r
                 else "New conversation"
             )
+            if r and r.master:
+                self.message(
+                    f"Artwork · {PrecisionOptions.from_spec(r.master.spec).label}"
+                    + (" · source unavailable" if r.image is None else "")
+                )
             if r and r.plan:
                 self.message(r.plan.image_prompt)
                 for instruction in r.plan.modifications:
@@ -1191,7 +1300,7 @@ class StudioApp(App):
             if arg:
                 raise ValueError("Use /classic")
             self.prompt_precision = None
-            self.message("Classic selected for new visual prompts")
+            self.message(f"New prompts · {self.prompt_settings()}")
         elif cmd == "precision":
             self.invalidate_resize()
             if not arg:
@@ -1209,7 +1318,7 @@ class StudioApp(App):
                     self.converted_source,
                 )
             elif arg == "current":
-                self.message("Generate or reopen an artwork with a retained image first")
+                self.render_source(self.prompt_precision)
             else:
                 raise ValueError("Use /precision or /precision current")
         elif cmd == "image":
@@ -1332,15 +1441,20 @@ class StudioApp(App):
             elif cmd in ("mono", "ascii", "color", "gray", "blocks", "braille"):
                 s.mode = "ascii" if cmd == "mono" else cmd
             elif cmd in ("fast", "balanced", "quality"):
-                s.generation = cmd
-                self.check_device()
-                if cmd == "fast":
-                    s.deep = False
+                self.set_generation(cmd)
             elif cmd == "think":
                 s.deep = not s.deep
                 self.check_device()
             elif cmd == "fit":
-                s.fit = not s.fit
+                if arg not in {"", "on", "off"}:
+                    raise ValueError("Use /fit, /fit on or /fit off")
+                fit = not s.fit if not arg else arg == "on"
+                if fit and self.result and self.result.master and self.result.image is None:
+                    self.message("Source image unavailable · pan the saved master in Full view")
+                    return
+                if fit == s.fit:
+                    return
+                s.fit = fit
             elif cmd == "animation":
                 if arg not in {"quick", "cinematic", "extended", "instant"}:
                     raise ValueError("Use /animation cinematic, quick, extended or instant")
@@ -1369,25 +1483,7 @@ class StudioApp(App):
                     self.live_timer.resume()
                 else:
                     self.live_timer.pause()
-            self.studio.store.pref(
-                "ui",
-                s.model_dump(
-                    include={
-                        "fit",
-                        "live",
-                        "generation",
-                        "preset",
-                        "mode",
-                        "quality",
-                        "deep",
-                        "speed",
-                        "animation",
-                        "motion",
-                        "countdown",
-                        "seed",
-                    }
-                ),
-            )
+            self.save_preferences()
             if not self.busy:
                 self.status(
                     "Complete"

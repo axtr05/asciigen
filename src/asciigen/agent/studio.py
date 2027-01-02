@@ -262,8 +262,10 @@ class Studio:
             art = master.text() if master else None
         else:
             art = self.cached_art(ak, context.settings)
-        if (ik and not isinstance(im, Image.Image)) or art is None:
+        if art is None or (ik and master is None and not isinstance(im, Image.Image)):
             raise ValueError("Artwork evicted from the local cache")
+        if not isinstance(im, Image.Image):
+            im = None
         return Result(
             prompt,
             seed,

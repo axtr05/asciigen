@@ -12,6 +12,7 @@ from asciigen.engine.precision import PrecisionOptions
 
 
 class Importer(ModalScreen):
+    PRESETS = ("configured", "fast", "balanced", "quality")
     DEFAULT_CSS = """
     Importer {align:center middle; background:#101015}
     Importer Static {width:70; max-width:96%; height:auto; color:#cbb4f4}
@@ -24,6 +25,7 @@ class Importer(ModalScreen):
         self.settings = settings
         self.image = image
         self.for_prompts = for_prompts
+        self.preset = self.PRESETS.index(settings.generation)
         self.ink_revision = options.ink_revision if options and options.style == "ascii" else 2
         self.field = 0
         self.mode = int(options is not None and options.mode == "gray")
@@ -94,13 +96,21 @@ class Importer(ModalScreen):
         selection = ["Automatic", "Maximum", "Custom  " + (self.columns or "type columns")][
             self.resolution
         ]
-        for i, (label, value) in enumerate(
-            (
-                ("Color", ("RGB Color", "Grayscale")[self.mode]),
-                ("Style", ("ASCII · Black", "Photographic", "ASCII · Neutral")[self.style]),
-                ("Resolution", selection),
+        fields = (
+            ("Color", ("RGB Color", "Grayscale")[self.mode]),
+            ("Style", ("ASCII · Black", "Photographic", "ASCII · Neutral")[self.style]),
+            ("Resolution", selection),
+        )
+        if self.for_prompts:
+            mode = self.settings.model_copy(update={"generation": self.PRESETS[self.preset]})
+            model = mode.inference_settings()
+            fields += (
+                (
+                    "Generation",
+                    f"{mode.generation.title()} · {model.resolution}px · {model.diffusion_steps} steps",
+                ),
             )
-        ):
+        for i, (label, value) in enumerate(fields):
             screen.append(
                 f"{'❯' if i == self.field else ' '} {label:<14} ‹ {value} ›\n",
                 "bold #cbb4f4" if i == self.field else "#c8c5d0",
@@ -128,7 +138,7 @@ class Importer(ModalScreen):
                 )
                 self.spec = options if self.for_prompts else options.grid(im, self.settings)
                 if self.for_prompts:
-                    info = "Applies to new visual prompts in this session"
+                    info = "New visual prompts · /classic restores Classic"
                 else:
                     info = self.spec.estimate
                     if self.spec.width * self.spec.height > 1_000_000:
@@ -149,12 +159,16 @@ class Importer(ModalScreen):
             return
         event.stop()
         if key == "enter" and self.spec:
-            self.dismiss((self.image, self.spec))
+            self.dismiss((self.PRESETS[self.preset] if self.for_prompts else self.image, self.spec))
             return
         if key in {"up", "down"}:
-            self.field = (self.field + (1 if key == "down" else -1)) % 3
+            self.field = (self.field + (1 if key == "down" else -1)) % (
+                4 if self.for_prompts else 3
+            )
         elif key in {"left", "right"}:
-            if self.field == 1:
+            if self.field == 3:
+                self.preset = (self.preset + (1 if key == "right" else -1)) % len(self.PRESETS)
+            elif self.field == 1:
                 self.style = (self.style + (1 if key == "right" else -1)) % 3
             elif self.field == 2:
                 self.resolution = (self.resolution + (1 if key == "right" else -1)) % 3

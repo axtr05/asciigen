@@ -1,4 +1,5 @@
 import asyncio
+import json
 from contextlib import nullcontext
 from unittest.mock import Mock
 
@@ -15,6 +16,7 @@ from asciigen.engine.precision import Grid, PrecisionOptions
 from asciigen.engine.render import demo
 from asciigen.engine.store import Store
 from asciigen.ui.app import StudioApp
+from asciigen.ui.artwork import Artwork
 from asciigen.ui.importer import Importer
 
 
@@ -163,7 +165,9 @@ def test_precision_prompt_chooser_rerender_and_classic(tmp_path, backend, monkey
 
         async with app.run_test(size=(80, 24)) as pilot:
             await open_options("/precision")
-            await pilot.press("down", "left", "enter")
+            await pilot.press("up", "right", "right", "down", "down", "left", "enter")
+            assert app.studio.s.generation == "balanced"
+            assert "Precision · Neutral · RGB · Automatic · Balanced" in app.prompt_settings()
             await app.interact("banana")
             result = await finish(None)
             assert result.master.spec.background == "neutral"
@@ -187,5 +191,133 @@ def test_precision_prompt_chooser_rerender_and_classic(tmp_path, backend, monkey
             await app.interact("banana")
             classic = await finish(wide)
             assert classic.master is None and generate.call_count == 1
+
+    asyncio.run(exercise())
+
+
+def test_precision_conversation_routes_source_edits_and_views(tmp_path, backend, monkeypatch):
+    generate, planner = backend
+    monkeypatch.setattr("asciigen.ui.app.inventory", lambda _: ("Local test",))
+
+    def direction(text, *_args, **_kwargs):
+        if text.startswith("{"):
+            request = json.loads(text)
+            return fallback(request["subject"]).model_copy(
+                update={"image_prompt": request["latest_edit"]}
+            )
+        return fallback(text)
+
+    planner.side_effect = direction
+
+    async def exercise():
+        engine = studio.Studio(Settings(seed=81, motion=False, cell_ratio=0.5), Store(tmp_path))
+        app = StudioApp(engine, initial_spec=PrecisionOptions(resolution=80))
+        async with app.run_test(size=(80, 24)):
+
+            async def turn(text):
+                await app.interact(text)
+                async with asyncio.timeout(12):
+                    while app.busy:
+                        await asyncio.sleep(0.02)
+                return app.result
+
+            first = await turn("dragon")
+            gray = await turn("Make it grayscale.")
+            assert gray.master.spec.mode == "gray"
+            neutral = await turn("Switch to Neutral")
+            assert neutral.master.spec.background == "neutral"
+            wide = await turn("Render at 1920 columns")
+            assert wide.master.spec.width == 1920
+            photo = await turn("Change to Photographic")
+            assert photo.master.spec.style == "photographic"
+            assert photo.master.spec.mode == "gray" and photo.master.spec.width == 1920
+            assert all(
+                r.image_key == first.image_key and r.plan == first.plan and r.seed == first.seed
+                for r in (gray, neutral, wide, photo)
+            )
+            assert generate.call_count == planner.call_count == 1
+
+            await turn("Show full resolution")
+            await turn("Show full resolution")
+            assert not engine.s.fit and app.result is photo
+            await turn("Fit to window")
+            assert engine.s.fit and app.result.master is photo.master
+            assert len(engine.store.history()) == 5
+
+            # Return to the earlier small grid before actual scene edits.
+            await turn(f"/history {neutral.history_id}")
+            moon = await turn("Add a moon behind the dragon")
+            mountain = await turn("Change the background to a snowy mountain")
+            assert generate.call_count == planner.call_count == 3
+            assert moon.image_key != neutral.image_key and mountain.image_key != moon.image_key
+            assert (
+                mountain.master.spec.mode == "gray" and mountain.master.spec.background == "neutral"
+            )
+            assert mountain.plan.modifications == [
+                "Add a moon behind the dragon",
+                "Change the background to a snowy mountain",
+            ]
+
+    asyncio.run(exercise())
+
+
+def test_evicted_source_preserves_precision_history_master(tmp_path, backend, monkeypatch):
+    generate, planner = backend
+    monkeypatch.setattr("asciigen.ui.app.inventory", lambda _: ("Local test",))
+    engine = studio.Studio(Settings(seed=81, motion=False, cell_ratio=0.5), Store(tmp_path))
+    saved = engine.run("banana", precision=PrecisionOptions(resolution=80))
+    with engine.store.db() as db:
+        db.execute("DELETE FROM cache WHERE key=?", (saved.image_key,))
+
+    async def exercise():
+        app = StudioApp(engine)
+        async with app.run_test(size=(80, 24)):
+            await app.interact(f"/history {saved.history_id}")
+            restored = app.result
+            assert restored.image is None and restored.image_key == saved.image_key
+            assert restored.master.data.tobytes() == saved.master.data.tobytes()
+            assert app.query_one(Artwork).precision is restored.master
+            for request in ("/precision current", "Make it grayscale", "/rerender", "/columns 200"):
+                await app.interact(request)
+                assert "Source image unavailable" in app.state and not app.busy
+                assert app.result is restored
+            assert len(engine.store.history()) == 1 and not app.display_fit
+            assert generate.call_count == planner.call_count == 1
+
+    asyncio.run(exercise())
+
+
+def test_precision_reveal_cancel_skip_and_retry(tmp_path, backend, monkeypatch):
+    generate, _ = backend
+    monkeypatch.setattr("asciigen.ui.app.inventory", lambda _: ("Local test",))
+
+    async def exercise():
+        engine = studio.Studio(
+            Settings(seed=81, animation="quick", cell_ratio=0.5), Store(tmp_path)
+        )
+        app = StudioApp(engine, initial_spec=PrecisionOptions(resolution=480))
+        async with app.run_test(size=(80, 24)) as pilot:
+
+            async def wait_for(predicate):
+                async with asyncio.timeout(8):
+                    while not predicate():
+                        await asyncio.sleep(0.02)
+
+            await app.interact("banana")
+            await wait_for(lambda: app.revealing)
+            canvas = app.query_one(Artwork)
+            assert canvas.formation is not None and canvas.precision.spec.width < 480
+            await pilot.press("escape")
+            await wait_for(lambda: not app.busy)
+            assert app.result is None and engine.store.history() == [] and canvas.formation is None
+
+            await app.interact("banana")
+            await wait_for(lambda: app.revealing)
+            await pilot.press("ctrl+k")
+            await wait_for(lambda: not app.busy)
+            assert app.result.master.spec.width == 480 and canvas.formation is None
+            assert canvas.precision is app.result.preview
+            assert engine.restore(app.result.history_id).art == app.result.art
+            assert len(engine.store.history()) == 1 and generate.call_count == 1
 
     asyncio.run(exercise())

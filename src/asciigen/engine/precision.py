@@ -61,13 +61,25 @@ class PrecisionOptions(BaseModel):
     resolution: Literal["auto", "maximum"] | Annotated[int, Field(ge=1, le=MAX_AXIS)] = "auto"
     ink_revision: Literal[1, 2] = 2
 
+    @property
+    def label(self):
+        style = "Photographic" if self.style == "photographic" else self.background.title()
+        resolution = (
+            f"{self.resolution} cols"
+            if isinstance(self.resolution, int)
+            else "Automatic"
+            if self.resolution == "auto"
+            else "Maximum"
+        )
+        return f"{style} · {'Grayscale' if self.mode == 'gray' else 'RGB'} · {resolution}"
+
     @classmethod
-    def from_spec(cls, spec):
+    def from_spec(cls, spec, *, resolution=None):
         return cls(
             mode=spec.mode,
             style=spec.style,
             background=spec.background,
-            resolution=spec.width,
+            resolution=spec.width if resolution is None else resolution,
             ink_revision=spec.ink_revision,
         )
 

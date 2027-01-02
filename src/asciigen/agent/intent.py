@@ -6,6 +6,8 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from asciigen.engine.precision import MAX_AXIS
+
 
 class Intent(StrEnum):
     VISUAL = "generate_visual"
@@ -16,6 +18,7 @@ class Intent(StrEnum):
     STYLE = "change_style"
     QUALITY = "change_quality"
     MODE = "change_render_mode"
+    PRECISION = "change_precision"
     EXPORT = "export"
     COMMAND = "application_command"
     CLARIFY = "clarification_required"
@@ -30,7 +33,7 @@ class Decision(BaseModel):
     argument: str = Field(default="", max_length=800)
 
 
-def resolve_intent(text, visual=False):
+def resolve_intent(text, visual=False, *, precision=False):
     raw = text.strip()
     if not raw or len(raw) > 800 or not raw.isprintable():
         return Decision(
@@ -87,22 +90,40 @@ def resolve_intent(text, visual=False):
         return direct(Intent.REPEAT, "regenerate")
     if m := re.fullmatch(r"(?:use|switch to) (fast|balanced|quality)(?: mode)?", q):
         return direct(Intent.QUALITY, m[1])
+    if q in {"fit to window", "fit the artwork to the window", "show fitted artwork"}:
+        return direct(Intent.COMMAND, "fit", "on")
+    if q in {"show full resolution", "show the master", "view full resolution"}:
+        return direct(Intent.COMMAND, "fit", "off")
+    if q in {"inspect artwork", "inspect the artwork", "inspect this artwork"}:
+        return direct(Intent.COMMAND, "full", "on")
     if m := re.fullmatch(
-        r"(?:render it (?:using|in)|use|make it|switch to|use the same composition but make it) (braille|monochrome|ascii|grayscale|color|blocks)",
+        r"(?:switch to|change to|render it in) (?:ascii )?(black|neutral|photographic)(?: mode)?",
         q,
     ):
+        return direct(Intent.PRECISION, "style", m[1])
+    if m := re.fullmatch(
+        r"(?:render it (?:using|in)|use|make it|switch to|change to|use the same composition but make it) (braille|monochrome|ascii|grayscale|rgb|color|blocks)",
+        q,
+    ):
+        if precision and m[1] in {"grayscale", "rgb", "color", "monochrome"}:
+            return direct(
+                Intent.PRECISION, "mode", "gray" if m[1] in {"grayscale", "monochrome"} else "rgb"
+            )
+        if m[1] == "rgb":
+            return direct(Intent.MODE, "color")
         return direct(Intent.MODE, {"monochrome": "mono", "grayscale": "gray"}.get(m[1], m[1]))
     if q in {
         "increase the ascii detail",
         "increase the ascii resolution",
         "increase ascii resolution",
     }:
-        return direct(Intent.RENDER, "ultra" if "detail" in q else "larger")
-    if m := re.fullmatch(r"(?:render|rerender)(?: it)? at (\d{1,4}) columns", q):
+        return direct(Intent.RENDER, "ultra" if "detail" in q and not precision else "larger")
+    if m := re.fullmatch(r"(?:render|rerender)(?: it)? at (\d{1,5}) columns", q):
+        limit = MAX_AXIS if precision else 480
         return (
             direct(Intent.RENDER, "columns", m[1])
-            if 1 <= int(m[1]) <= 480
-            else clarify("Choose a width from 1 to 480 columns.")
+            if 1 <= int(m[1]) <= limit
+            else clarify(f"Choose a width from 1 to {limit} columns.")
         )
     if q in {"make the ascii contrast stronger", "increase ascii contrast"}:
         return direct(Intent.RENDER, "contrast")

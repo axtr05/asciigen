@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.8.0.dev2 · Stage 11C
+
+- Added generation presets to the precision prompt chooser and made active choices visible through `/context`.
+- Added plain-language precision rendering and viewing requests. Rendering changes reuse the source, and fitted or full viewing keeps the same master.
+- Added a skippable, viewport-only cinematic reveal for precision prompt generation. History can reopen saved precision masters when their source has been evicted.
+
 ## 0.8.0.dev1 · Stage 11B
 
 - Accelerated large precision conversions with bounded CPU strip parallelism. The same glyph matcher and master format are used.
