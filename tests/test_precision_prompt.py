@@ -112,6 +112,7 @@ def test_precision_cancel_and_failure_do_not_publish_history(tmp_path, backend):
 
 
 def test_prompt_precision_cli(tmp_path, backend, monkeypatch):
+    generate, _ = backend
     monkeypatch.setenv("ASCIIGEN_HOME", str(tmp_path))
     dest = tmp_path / "art.ansi"
     assert (
@@ -135,6 +136,7 @@ def test_prompt_precision_cli(tmp_path, backend, monkeypatch):
         == 0
     )
     assert b"48;2;128;128;128m" in dest.read_bytes()
+    assert generate.call_args.args[-1].closed
 
 
 def test_precision_prompt_chooser_rerender_and_classic(tmp_path, backend, monkeypatch):

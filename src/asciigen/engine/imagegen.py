@@ -291,6 +291,7 @@ def inference(torch, path, s, prompt, seed, control, log, sequential, slot=None)
         control.check()
         if (
             slot
+            and not slot.closed
             and s.reuse_pipeline
             and psutil.virtual_memory().available >= s.ram_floor_mb * 2**20
         ):

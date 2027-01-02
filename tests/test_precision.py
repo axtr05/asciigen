@@ -10,13 +10,54 @@ from textual.widgets import Input
 from asciigen.agent.studio import Studio, local_path, read_image
 from asciigen.cli import main
 from asciigen.config import Settings
-from asciigen.engine import store
+from asciigen.engine import precision, store
 from asciigen.engine.animation import Cancelled, Control
 from asciigen.engine.grid_export import canvas_size, export, raster
 from asciigen.engine.precision import Grid, convert, dimensions
 from asciigen.engine.render import demo
 from asciigen.ui.app import StudioApp
 from asciigen.ui.importer import Importer
+
+
+@pytest.mark.parametrize(
+    ("style", "background", "mode"),
+    [
+        (style, background, mode)
+        for style, background in (
+            ("ascii", "black"),
+            ("ascii", "neutral"),
+            ("photographic", "black"),
+        )
+        for mode in ("rgb", "gray")
+    ],
+)
+def test_parallel_strips_match_serial(settings, monkeypatch, style, background, mode):
+    image = demo().resize((71, 65))
+    spec = precision.PrecisionOptions(
+        style=style, background=background, mode=mode, resolution=173
+    ).grid(image, settings)
+    monkeypatch.setattr(precision, "strip_workers", lambda *_: 1)
+    expected = convert(image, settings, spec)
+    monkeypatch.setattr(precision, "strip_workers", lambda *_: 4)
+    result = convert(image, settings, spec)
+    assert result.data.tobytes() == expected.data.tobytes()
+    assert not result.data.flags.writeable
+
+
+def test_parallel_cancellation_stops_publishing_progress(settings, monkeypatch):
+    image = demo().resize((71, 65))
+    spec = precision.PrecisionOptions(resolution=173).grid(image, settings)
+    monkeypatch.setattr(precision, "strip_workers", lambda *_: 4)
+    control = Control()
+    reports = []
+
+    def cancel(message):
+        reports.append(message)
+        control.stop.set()
+
+    with pytest.raises(Cancelled):
+        convert(image, settings, spec, check=control.check, progress=cancel)
+    assert len(reports) == 1
 
 
 @pytest.fixture

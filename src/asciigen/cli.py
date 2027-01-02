@@ -227,6 +227,9 @@ def main(argv=None):
                     raise ValueError("--pixels requires PNG output")
                 search = cuda_search if a.cuda_search else nearest
                 if a.prompt:
+                    # This command converts one image and exits. Release the pipeline
+                    # before allocating the precision master.
+                    studio.slot.close()
                     ctrl = Control()
                     ctrl.profile = s.timing
                     result = studio.run(

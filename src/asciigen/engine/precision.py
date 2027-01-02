@@ -1,5 +1,6 @@
 """Tiled, font-calibrated photograph conversion. No model or terminal dependency."""
 
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from functools import lru_cache
 from math import sqrt
@@ -355,6 +356,19 @@ def neutral_ink_match(patches, bank, search, harmonic):
     return cells
 
 
+def strip_workers(width, height, search):
+    # Keep previews, CUDA and caller-supplied search functions serial. Limit
+    # CPU concurrency and scratch space while an interactive studio is live.
+    if width * height < 250_000 or search is not nearest:
+        return 1
+    try:
+        cores = len(psutil.Process().cpu_affinity())
+    except (AttributeError, OSError, psutil.Error):
+        cores = psutil.cpu_count() or 1
+    available = psutil.virtual_memory().available
+    return max(1, min(4, cores // 2, available // (128 * 2**20)))
+
+
 def convert(image, settings, spec, check=lambda: None, progress=lambda _: None, search=nearest):
     check()
     width, height = spec.size
@@ -369,17 +383,17 @@ def convert(image, settings, spec, check=lambda: None, progress=lambda _: None, 
     compensated_match = neutral_ink_match if spec.background == "neutral" else bright_ink_match
     data = np.empty((height, width, 7), dtype=np.uint8)
     step = max(1, 8192 // width)
-    last = -1
-    for y in range(0, height, step):
-        check()
+
+    def render_strip(y):
         end = min(y + step, height)
         box = (0, image.height * y / height, image.width, image.height * end / height)
         strip = image.resize((width * SW, (end - y) * SH), Image.Resampling.LANCZOS, box=box)
         patches = (
-            np.asarray(strip, dtype="f")
+            np.asarray(strip)
             .reshape(-1, SH, width, SW, 3)
             .transpose(0, 2, 1, 3, 4)
             .reshape(-1, SW * SH, 3)
+            .astype("f")
         )
         if spec.mode == "gray":
             patches[:] = np.einsum("npc,c->np", patches, LUMA)[:, :, None]
@@ -388,11 +402,32 @@ def convert(image, settings, spec, check=lambda: None, progress=lambda _: None, 
             if harmonic is None
             else compensated_match(patches, bank, search, harmonic)
         )
+        return y, end, cells
+
+    last = -1
+
+    def accept(result):
+        nonlocal last
+        check()
+        y, end, cells = result
         data[y:end] = cells.reshape(-1, width, 7)
         percent = end * 100 // height
         if percent != last:
             progress(f"Matching glyphs · {percent}%")
             last = percent
+
+    offsets = range(0, height, step)
+    workers = strip_workers(width, height, search)
+    if workers == 1:
+        for y in offsets:
+            check()
+            accept(render_strip(y))
+    else:
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            for start in range(0, len(offsets), workers):
+                check()
+                for result in pool.map(render_strip, offsets[start : start + workers]):
+                    accept(result)
     check()
     data.flags.writeable = False
     return Grid(spec, data)

@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.8.0.dev1 · Stage 11B
+
+- Accelerated large precision conversions with bounded CPU strip parallelism. The same glyph matcher and master format are used.
+- Released the diffusion pipeline before conversion for one-shot precision prompt commands. The interactive studio can still reuse the loaded pipeline.
+
 ## 0.8.0.dev0 · Stage 11A
 
 - Added precision RGB and grayscale prompt generation with Black, Neutral and Photographic styles.
