@@ -158,7 +158,7 @@ Saved studio preferences override corresponding defaults for fit, live, generati
 
 `/list ID` also reopens a saved work. Use `/save` for the current static grid, including typography. For classic image work, `/save max` rerenders the retained source at 480 columns.
 
-For launch paths, terminal zoom, maximum-detail viewing and custom export filenames, see the [README](../README.md#viewing-more-detail-with-f8-f11-and-terminal-zoom).
+For executable paths and permanent launchers, see [Installation](install.md). For more visible character cells, lower the terminal font size. Alacritty and Windows Terminal often use Ctrl+- to zoom out and Ctrl+0 to reset. Bindings depend on your terminal settings.
 
 ## Precision prompt generation
 

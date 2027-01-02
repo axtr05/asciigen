@@ -19,7 +19,7 @@ Measured Linux disk usage was about 244 MiB for a development environment withou
 
 ## Install
 
-Install [Git](https://git-scm.com/downloads), [Python](https://www.python.org/downloads/) and pip. Clone the repository as shown in the [quick start](../README.md#quick-start). Use an internet connection for initial packages and requested weights.
+Install [Git](https://git-scm.com/downloads), [Python](https://www.python.org/downloads/) and pip. Clone the repository as shown in the [installation commands](../README.md#installation). Use an internet connection for initial packages and requested weights.
 
 - **Arch and Omarchy** need Python with venv, fontconfig and a monospace font such as `ttf-dejavu`. If the rolling system Python is too new for your CUDA wheels, select a separate 3.12 interpreter with `PYTHON=/path/to/python3.12 ./scripts/setup.sh`.
 - **Debian and Ubuntu** need the matching Python venv package, e.g. `python3.12-venv`, plus `fontconfig` and `fonts-dejavu-core`. Install through your distribution's package manager if missing. For Wayland clipboard support use `wl-clipboard`. Chafa is an optional external renderer.

@@ -1,6 +1,6 @@
 # Gallery media
 
-All v0.7.0 gallery slots are pending approval. Use redistributable artwork with the source owner's permission. Keep captures free of private prompts, account details, terminal titles, paths, history and identifying metadata. Approve each file before committing it to a public repository.
+All gallery slots are pending approval. Use redistributable artwork with the source owner's permission. Keep captures free of private prompts, account details, terminal titles, paths, history and identifying metadata. Approve each file before committing it to a public repository.
 
 | Slot | Filename | Content |
 | --- | --- | --- |
@@ -17,7 +17,7 @@ All v0.7.0 gallery slots are pending approval. Use redistributable artwork with 
 | Native export | `native-export.png` | Native glyph PNG preview |
 | Raster overview | `high-resolution-export.png` | Preview of a 4K or 8K export |
 
-Use the same source, framing and 720×720-pixel preview canvas for the six style cells. Use consistent margins and keep glyph edges sharp in the magnified crop. With approved files, replace each pending label in the README with descriptive image alt text. Link to a larger image only when the larger file is also approved.
+Use the same source, framing and 720×720-pixel preview canvas for the six style cells. Use consistent margins and keep glyph edges sharp in the magnified crop. With approved files, replace its visible placeholder with Markdown image syntax using the filename from the table. Link to a larger image only when the larger file is also approved.
 
 ## Optional introductory captures
 

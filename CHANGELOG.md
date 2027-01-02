@@ -1,24 +1,12 @@
 # Changelog
 
-## 0.8.0.dev3 · Stage 11D
+## v0.8.0
 
-- Fixed horizontal strip seams in some bicubic PNG exports. The PNG notice now shows horizontal and vertical pixels per character cell and flags tight sampling.
-
-## 0.8.0.dev2 · Stage 11C
-
-- Added generation presets to the precision prompt chooser and made active choices visible through `/context`.
-- Added plain-language precision rendering and viewing requests. Rendering changes reuse the source, and fitted or full viewing keeps the same master.
-- Added a skippable, viewport-only cinematic reveal for precision prompt generation. History can reopen saved precision masters when their source has been evicted.
-
-## 0.8.0.dev1 · Stage 11B
-
-- Accelerated large precision conversions with bounded CPU strip parallelism. The same glyph matcher and master format are used.
-- Released the diffusion pipeline before conversion for one-shot precision prompt commands. The interactive studio can still reuse the loaded pipeline.
-
-## 0.8.0.dev0 · Stage 11A
-
-- Added precision RGB and grayscale prompt generation with Black, Neutral and Photographic styles.
-- Added reusable prompt settings and conversion of a retained source without AI inference. Classic remains the default.
+- Generate precision character artwork directly from offline text prompts. Choose Black, Neutral or Photographic in RGB or Grayscale, with Automatic, Maximum or Custom width.
+- Change color, style or width from a retained source without AI inference. Scene changes use the existing planner and generate a new source.
+- Convert large masters faster with bounded CPU parallelism. One-shot prompt commands release the image model before matching glyphs.
+- Use the precision chooser for generation presets and the existing cinematic controls. Reopen and export a cached master even if its source was evicted.
+- Fixed bicubic PNG strip seams and added the export pixel budget to PNG notices.
 
 ## v0.7.0
 
